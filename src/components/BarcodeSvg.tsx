@@ -1,6 +1,7 @@
 "use client";
 
-import { generateBarcodeBars, getBarcodeTotalWidth } from "@/lib/barcode";
+import { useEffect, useRef } from "react";
+import JsBarcode from "jsbarcode";
 
 export function BarcodeSvg({
   code,
@@ -11,22 +12,29 @@ export function BarcodeSvg({
   height?: number;
   showText?: boolean;
 }) {
-  const bars = generateBarcodeBars(code);
-  const width = getBarcodeTotalWidth(bars);
+  const svgRef = useRef<SVGSVGElement>(null);
+
+  useEffect(() => {
+    if (!svgRef.current) return;
+    JsBarcode(svgRef.current, code, {
+      format: "CODE128",
+      width: 2,
+      height,
+      displayValue: false,
+      margin: 4,
+      lineColor: "#0f172a",
+      background: "#ffffff",
+    });
+  }, [code, height]);
 
   return (
     <div className="inline-flex flex-col items-center bg-white px-2 py-1">
       <svg
-        width={width}
-        height={height}
-        viewBox={`0 0 ${width} ${height}`}
+        ref={svgRef}
         className="max-w-full"
+        role="img"
         aria-label={`Barcode ${code}`}
-      >
-        {bars.map((b, idx) => (
-          <rect key={idx} x={b.x} y={0} width={b.w} height={height} fill="#0f172a" />
-        ))}
-      </svg>
+      />
       {showText && (
         <span className="mt-0.5 font-mono text-[10px] tracking-widest text-slate-700">
           {code}
