@@ -5,8 +5,10 @@ import { assertAuthorized, HttpError } from "@/lib/server/auth";
 import { getCurrentUserFromSession, handleApiError } from "@/lib/server/api-helpers";
 import {
   signPaymentProofToken,
+  verifyPhonePeMerchantOrderId,
   verifyRazorpayPaymentSignature,
 } from "@/lib/server/payments";
+import { fetchPhonePeOrderStatus } from "@/lib/server/phonepe";
 
 const verifyPaymentSchema = z.discriminatedUnion("provider", [
   z.object({
@@ -15,6 +17,10 @@ const verifyPaymentSchema = z.discriminatedUnion("provider", [
     razorpayOrderId: z.string().min(4),
     razorpayPaymentId: z.string().min(4),
     razorpaySignature: z.string().min(10),
+  }),
+  z.object({
+    provider: z.literal("phonepe"),
+    merchantOrderId: z.string().min(20).max(63),
   }),
   z.object({
     provider: z.literal("upi_qr"),
@@ -65,6 +71,42 @@ export async function POST(req: NextRequest) {
         provider: "razorpay",
         paymentOrderId: parsed.razorpayOrderId,
         transactionId: parsed.razorpayPaymentId,
+        proofToken,
+      });
+    }
+
+    if (parsed.provider === "phonepe") {
+      const claims = verifyPhonePeMerchantOrderId({
+        merchantOrderId: parsed.merchantOrderId,
+        businessId: user.businessId,
+        userId: user.id,
+      });
+      if (!claims) {
+        throw new HttpError(400, "PhonePe payment reference is invalid or expired");
+      }
+
+      const phonepeOrder = await fetchPhonePeOrderStatus(parsed.merchantOrderId);
+      if (phonepeOrder.state !== "COMPLETED" || phonepeOrder.amount !== claims.amountPaise) {
+        throw new HttpError(400, "PhonePe has not confirmed this payment");
+      }
+
+      const transactionId =
+        phonepeOrder.paymentDetails?.find((payment) => payment.state === "COMPLETED")
+          ?.transactionId || parsed.merchantOrderId;
+      const proofToken = signPaymentProofToken({
+        businessId: user.businessId,
+        userId: user.id,
+        amountPaise: claims.amountPaise,
+        provider: "phonepe",
+        paymentOrderId: parsed.merchantOrderId,
+        transactionId,
+      });
+
+      return NextResponse.json({
+        verified: true,
+        provider: "phonepe",
+        paymentOrderId: parsed.merchantOrderId,
+        transactionId,
         proofToken,
       });
     }

@@ -28,7 +28,9 @@ import { getCategoryImageUrl, getProductImageUrl } from "@/lib/product-images";
 import { generateQrMatrix } from "@/lib/qr";
 import { buildCustomerWhatsAppAlertUrl } from "@/lib/notifications";
 import {
+  createPhonePeMerchantOrderId,
   signPaymentProofToken,
+  verifyPhonePeMerchantOrderId,
   verifyRazorpayPaymentSignature,
 } from "@/lib/server/payments";
 
@@ -70,6 +72,44 @@ describe("KiranaPro GST & Precision Money Calculations", () => {
     );
     assert.equal(totals.billDiscountPaise, 240);
     assert.equal(totals.grandTotalPaise, 21000);
+  });
+});
+
+describe("PhonePe payment order claims", () => {
+  it("binds the signed merchant order ID to its customer, business, and amount", () => {
+    const merchantOrderId = createPhonePeMerchantOrderId({
+      businessId: "biz_123",
+      userId: "user_456",
+      amountPaise: 28500,
+    });
+
+    assert.equal(merchantOrderId.length <= 63, true);
+    assert.equal(
+      verifyPhonePeMerchantOrderId({
+        merchantOrderId,
+        businessId: "biz_123",
+        userId: "user_456",
+      })?.amountPaise,
+      28500
+    );
+    assert.equal(
+      verifyPhonePeMerchantOrderId({
+        merchantOrderId,
+        businessId: "biz_123",
+        userId: "another_user",
+      }),
+      null
+    );
+
+    const tamperedOrderId = merchantOrderId.replace(/-([0-9A-Z]+)-[0-9A-F]{12}-/, "-1-$1-");
+    assert.equal(
+      verifyPhonePeMerchantOrderId({
+        merchantOrderId: tamperedOrderId,
+        businessId: "biz_123",
+        userId: "user_456",
+      }),
+      null
+    );
   });
 });
 

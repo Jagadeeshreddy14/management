@@ -9,7 +9,12 @@ import {
   resolveStoreIdForUser,
 } from "@/lib/server/api-helpers";
 import { calculateOnlineOrderQuoteInState } from "@/lib/server/store-engine";
-import { buildUpiPaymentUri } from "@/lib/server/payments";
+import {
+  buildUpiPaymentUri,
+  createPhonePeMerchantOrderId,
+} from "@/lib/server/payments";
+import { HttpError } from "@/lib/server/auth";
+import { createPhonePeCheckout, getPhonePeConfig } from "@/lib/server/phonepe";
 
 const createOrderPaymentSchema = z.object({
   storeId: z.string().min(1),
@@ -59,8 +64,55 @@ export async function POST(req: NextRequest) {
 
     const rzpKeyId = process.env.RAZORPAY_KEY_ID?.trim();
     const rzpSecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+    const preferredGateway = process.env.PAYMENT_GATEWAY?.trim().toLowerCase();
+    const phonepeConfig = getPhonePeConfig();
 
-    if (rzpKeyId && rzpSecret) {
+    if (preferredGateway === "phonepe" && !phonepeConfig) {
+      throw new HttpError(503, "PhonePe is selected but its credentials are not configured");
+    }
+
+    const usePhonePe =
+      phonepeConfig &&
+      (preferredGateway === "phonepe" ||
+        (preferredGateway !== "razorpay" && (!rzpKeyId || !rzpSecret)));
+
+    if (usePhonePe) {
+      const merchantOrderId = createPhonePeMerchantOrderId({
+        businessId: user.businessId,
+        userId: user.id,
+        amountPaise: quote.grandTotalPaise,
+      });
+      const returnUrl = new URL("/payments/phonepe/return", req.url);
+      returnUrl.searchParams.set("merchantOrderId", merchantOrderId);
+
+      try {
+        const phonepeRedirectUrl = await createPhonePeCheckout({
+          merchantOrderId,
+          amountPaise: quote.grandTotalPaise,
+          redirectUrl: returnUrl.toString(),
+          message: `Grocery order ${reference}`,
+        });
+        return NextResponse.json({
+          mode: "phonepe",
+          phonepeMerchantOrderId: merchantOrderId,
+          phonepeRedirectUrl,
+          amountPaise: quote.grandTotalPaise,
+          currency: "INR",
+          reference,
+          upiId,
+          upiUri,
+          businessName,
+          customerName: user.name,
+          customerEmail: user.email,
+          customerPhone: user.phone,
+        });
+      } catch (phonepeError) {
+        if (preferredGateway === "phonepe") throw phonepeError;
+        console.warn("PhonePe checkout creation failed; falling back to another payment method");
+      }
+    }
+
+    if (preferredGateway !== "phonepe" && rzpKeyId && rzpSecret) {
       try {
         const authHeader = Buffer.from(`${rzpKeyId}:${rzpSecret}`).toString("base64");
         const res = await fetch("https://api.razorpay.com/v1/orders", {

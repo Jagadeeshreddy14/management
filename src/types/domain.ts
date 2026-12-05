@@ -492,7 +492,7 @@ export interface DeliveryOrder {
   paymentMethod: "cod" | "upi_on_delivery" | "prepaid_online";
   paymentCollected: boolean;
   collectedMethod?: "cash" | "upi";
-  paymentProvider?: "razorpay" | "upi_qr";
+  paymentProvider?: "razorpay" | "phonepe" | "upi_qr";
   paymentOrderId?: string;
   paymentTransactionId?: string;
   paidAt?: string;

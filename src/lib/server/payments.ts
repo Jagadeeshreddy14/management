@@ -11,10 +11,71 @@ export interface PaymentProofPayload {
   businessId: string;
   userId: string;
   amountPaise: number;
-  provider: "razorpay" | "upi_qr";
+  provider: "razorpay" | "phonepe" | "upi_qr";
   paymentOrderId?: string;
   transactionId: string;
   exp: number;
+}
+
+export interface PhonePeOrderClaims {
+  amountPaise: number;
+  createdAt: number;
+}
+
+export function createPhonePeMerchantOrderId(params: {
+  businessId: string;
+  userId: string;
+  amountPaise: number;
+}): string {
+  const timestamp = Date.now().toString(36).toUpperCase();
+  const amount = params.amountPaise.toString(36).toUpperCase();
+  const nonce = crypto.randomBytes(6).toString("hex").toUpperCase();
+  const payload = `${params.businessId}|${params.userId}|${timestamp}|${amount}|${nonce}`;
+  const signature = crypto
+    .createHmac("sha256", getPaymentSigningSecret())
+    .update(`phonepe-order:${payload}`)
+    .digest("hex")
+    .slice(0, 20)
+    .toUpperCase();
+  return `PP-${timestamp}-${amount}-${nonce}-${signature}`;
+}
+
+export function verifyPhonePeMerchantOrderId(params: {
+  merchantOrderId: string;
+  businessId: string;
+  userId: string;
+}): PhonePeOrderClaims | null {
+  const match = /^PP-([0-9A-Z]+)-([0-9A-Z]+)-([0-9A-F]{12})-([0-9A-F]{20})$/.exec(
+    params.merchantOrderId
+  );
+  if (!match) return null;
+
+  const [, timestampPart, amountPart, nonce, signature] = match;
+  const createdAt = Number.parseInt(timestampPart, 36);
+  const amountPaise = Number.parseInt(amountPart, 36);
+  const age = Date.now() - createdAt;
+  if (
+    !Number.isSafeInteger(createdAt) ||
+    !Number.isSafeInteger(amountPaise) ||
+    amountPaise <= 0 ||
+    age < -120_000 ||
+    age > 30 * 60 * 1000
+  ) {
+    return null;
+  }
+
+  const payload = `${params.businessId}|${params.userId}|${timestampPart}|${amountPart}|${nonce}`;
+  const expected = crypto
+    .createHmac("sha256", getPaymentSigningSecret())
+    .update(`phonepe-order:${payload}`)
+    .digest("hex")
+    .slice(0, 20)
+    .toUpperCase();
+  const actualBytes = Buffer.from(signature, "ascii");
+  const expectedBytes = Buffer.from(expected, "ascii");
+  if (!crypto.timingSafeEqual(actualBytes, expectedBytes)) return null;
+
+  return { amountPaise, createdAt };
 }
 
 export function signPaymentProofToken(
@@ -38,7 +99,7 @@ export function verifyPaymentProofToken(
     businessId: string;
     userId: string;
     amountPaise: number;
-    provider: "razorpay" | "upi_qr";
+    provider: "razorpay" | "phonepe" | "upi_qr";
     paymentOrderId?: string;
     transactionId: string;
   }

@@ -1299,7 +1299,7 @@ export function createOnlineDeliveryOrderInState(
     couponCode?: string;
     paymentMethod: "cod" | "upi_on_delivery" | "prepaid_online";
     onlinePayment?: {
-      provider: "razorpay" | "upi_qr";
+      provider: "razorpay" | "phonepe" | "upi_qr";
       paymentOrderId?: string;
       transactionId: string;
       proofToken: string;
@@ -1321,7 +1321,7 @@ export function createOnlineDeliveryOrderInState(
 
   if (input.paymentMethod === "prepaid_online") {
     if (!input.onlinePayment) {
-      throw new HttpError(400, "Complete online payment (Razorpay or UPI QR) before placing order");
+      throw new HttpError(400, "Complete online payment before placing order");
     }
     const validProof = verifyPaymentProofToken(input.onlinePayment.proofToken, {
       businessId: user.businessId,

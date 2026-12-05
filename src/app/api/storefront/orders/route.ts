@@ -31,7 +31,7 @@ const placeOrderSchema = z.object({
   paymentMethod: z.enum(["cod", "upi_on_delivery", "prepaid_online"]),
   onlinePayment: z
     .object({
-      provider: z.enum(["razorpay", "upi_qr"]),
+      provider: z.enum(["razorpay", "phonepe", "upi_qr"]),
       paymentOrderId: z.string().optional(),
       transactionId: z.string().min(4),
       proofToken: z.string().min(10),
