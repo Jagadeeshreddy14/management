@@ -1,0 +1,76 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function belongsToBusiness(businessId) {
+      return isSignedIn() && userDoc().businessId == businessId && userDoc().status == 'active';
+    }
+
+    function hasRole(roles) {
+      return isSignedIn() && userDoc().role in roles;
+    }
+
+    match /businesses/{businessId} {
+      allow read: if belongsToBusiness(businessId);
+      allow write: if belongsToBusiness(businessId) && hasRole(['super_admin', 'shop_owner']);
+
+      match /stores/{storeId} {
+        allow read: if belongsToBusiness(businessId);
+        allow write: if belongsToBusiness(businessId) && hasRole(['super_admin', 'shop_owner', 'store_manager']);
+      }
+
+      match /products/{productId} {
+        allow read: if belongsToBusiness(businessId);
+        allow write: if belongsToBusiness(businessId) && hasRole(['super_admin', 'shop_owner', 'store_manager', 'inventory_staff']);
+      }
+
+      match /categories/{categoryId} {
+        allow read: if belongsToBusiness(businessId);
+        allow write: if belongsToBusiness(businessId) && hasRole(['super_admin', 'shop_owner', 'store_manager', 'inventory_staff']);
+      }
+
+      match /stock_batches/{batchId} {
+        allow read: if belongsToBusiness(businessId);
+        allow write: if belongsToBusiness(businessId) && hasRole(['super_admin', 'shop_owner', 'store_manager', 'inventory_staff']);
+      }
+
+      match /stock_movements/{movementId} {
+        allow read: if belongsToBusiness(businessId);
+        // Immutable financial/inventory ledger: create only via server/authorized roles, never update or delete
+        allow create: if belongsToBusiness(businessId) && hasRole(['super_admin', 'shop_owner', 'store_manager', 'cashier', 'inventory_staff']);
+        allow update, delete: if false;
+      }
+
+      match /sales/{saleId} {
+        allow read: if belongsToBusiness(businessId);
+        allow create: if belongsToBusiness(businessId) && hasRole(['super_admin', 'shop_owner', 'store_manager', 'cashier']);
+        allow update: if belongsToBusiness(businessId) && hasRole(['super_admin', 'shop_owner', 'store_manager']);
+        allow delete: if false;
+      }
+
+      match /returns/{returnId} {
+        allow read: if belongsToBusiness(businessId);
+        allow create: if belongsToBusiness(businessId) && hasRole(['super_admin', 'shop_owner', 'store_manager', 'cashier']);
+        allow update, delete: if false;
+      }
+
+      match /audit_logs/{logId} {
+        allow read: if belongsToBusiness(businessId) && hasRole(['super_admin', 'shop_owner', 'accountant']);
+        allow create: if belongsToBusiness(businessId);
+        allow update, delete: if false;
+      }
+    }
+
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || belongsToBusiness(resource.data.businessId));
+      allow write: if isSignedIn() && (request.auth.uid == userId || (belongsToBusiness(resource.data.businessId) && hasRole(['super_admin', 'shop_owner'])));
+    }
+  }
+}
