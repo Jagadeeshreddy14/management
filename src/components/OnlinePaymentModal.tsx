@@ -6,6 +6,7 @@ import { formatINR } from "@/lib/money";
 import { UpiQrSvg } from "@/components/UpiQrSvg";
 
 export interface PaymentOrderSession {
+  purpose?: "order" | "subscription";
   mode: "razorpay" | "phonepe" | "upi_qr";
   keyId?: string;
   razorpayOrderId?: string;

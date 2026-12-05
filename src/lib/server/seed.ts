@@ -31,6 +31,24 @@ export interface DatabaseState {
   auditLogs: AuditLog[];
 }
 
+export function createEmptyDatabaseState(): DatabaseState {
+  return {
+    businesses: [],
+    stores: [],
+    users: [],
+    categories: [],
+    products: [],
+    inventory: [],
+    batches: [],
+    movements: [],
+    sales: [],
+    returns: [],
+    customers: [],
+    deliveryOrders: [],
+    auditLogs: [],
+  };
+}
+
 export function createSeedDatabaseState(): DatabaseState {
   const now = new Date();
   const iso = now.toISOString();
@@ -93,6 +111,7 @@ export function createSeedDatabaseState(): DatabaseState {
         { code: "560038", areaName: "Indiranagar", deliveryChargePaise: 2000, isActive: true },
         { code: "560008", areaName: "HAL 2nd Stage / Ulsoor", deliveryChargePaise: 2500, isActive: true },
         { code: "560075", areaName: "New Thippasandra", deliveryChargePaise: 3000, isActive: true },
+        { code: "560060", areaName: "Kengeri", deliveryChargePaise: 3000, isActive: true },
       ],
       createdAt: daysAgo(60),
       updatedAt: iso,

@@ -106,10 +106,8 @@ export default function CustomerShopPage() {
   const [cart, setCart] = useState<Record<string, number>>({});
   const [couponInput, setCouponInput] = useState("");
   const [appliedCoupon, setAppliedCoupon] = useState("");
-  const [deliveryAddress, setDeliveryAddress] = useState(
-    "14, 7th Cross, HAL 2nd Stage, Indiranagar, Bengaluru"
-  );
-  const [deliveryZipcode, setDeliveryZipcode] = useState("560038");
+  const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [deliveryZipcode, setDeliveryZipcode] = useState("");
   const [customerLocation, setCustomerLocation] = useState<{
     latitude: number;
     longitude: number;
@@ -132,7 +130,7 @@ export default function CustomerShopPage() {
   // Add new address form state
   const [newAddrLabel, setNewAddrLabel] = useState<"Home" | "Work" | "Other">("Home");
   const [newAddrText, setNewAddrText] = useState("");
-  const [newAddrZip, setNewAddrZip] = useState("560038");
+  const [newAddrZip, setNewAddrZip] = useState("");
 
   const [message, setMessage] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -251,6 +249,7 @@ export default function CustomerShopPage() {
         const lat = pos.coords.latitude;
         const lon = pos.coords.longitude;
         setCustomerLocation({ latitude: lat, longitude: lon });
+        let fetchedZipcode = "";
 
         try {
           const res = await fetch(
@@ -260,15 +259,15 @@ export default function CustomerShopPage() {
             const data = await res.json();
             if (data.address) setDeliveryAddress(data.address);
             if (data.zipcode && /^\d{5,6}$/.test(data.zipcode)) {
+              fetchedZipcode = data.zipcode;
               setDeliveryZipcode(data.zipcode);
-              setLocationHint(`GPS detected · PIN ${data.zipcode}`);
-            } else {
-              setLocationHint(`GPS detected (${lat.toFixed(4)}, ${lon.toFixed(4)})`);
             }
           }
         } catch {
-          setLocationHint(`GPS detected (${lat.toFixed(4)}, ${lon.toFixed(4)})`);
         } finally {
+          setLocationHint(
+            `GPS ±${Math.round(pos.coords.accuracy)} m · ${lat.toFixed(6)}, ${lon.toFixed(6)} · ${fetchedZipcode ? `PIN ${fetchedZipcode} fetched; verify it.` : `PIN ${deliveryZipcode} unchanged.`}`
+          );
           setDetectingLocation(false);
         }
       },
@@ -280,7 +279,7 @@ export default function CustomerShopPage() {
             : "GPS unavailable. Pin on map or select a saved address."
         );
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 }
     );
   };
 
@@ -577,6 +576,68 @@ export default function CustomerShopPage() {
     setWishlistIds(data.wishlistProductIds ?? []);
     setSubscriptions(data.subscriptions ?? []);
     return true;
+  };
+
+  const startSubscriptionCheckout = async () => {
+    if (!detailProduct) return;
+    if (!/^\d{5,6}$/.test(deliveryZipcode.trim()) || deliveryAddress.trim().length < 5) {
+      setErrorMsg("Enter a valid delivery address and PIN code before subscribing.");
+      return;
+    }
+
+    setSubmitting(true);
+    setErrorMsg("");
+    try {
+      const res = await fetch("/api/payments/create-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          purpose: "subscription",
+          storeId: activeStoreId || branches[0]?.id,
+          deliveryZipcode: deliveryZipcode.trim(),
+          productId: detailProduct.id,
+          quantity: subQty,
+          frequency: subFreq,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || "Could not initialize subscription payment.");
+      } else {
+        setPaymentSession(data);
+      }
+    } catch {
+      setErrorMsg("Network error while starting subscription payment.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const completeSubscription = async (onlinePayment: VerifiedOnlinePayment) => {
+    if (!detailProduct) return;
+    setSubmitting(true);
+    try {
+      const ok = await mutateAccount({
+        action: "create_subscription",
+        storeId: activeStoreId || branches[0]?.id,
+        productId: detailProduct.id,
+        quantity: subQty,
+        frequency: subFreq,
+        deliveryAddress,
+        deliveryZipcode,
+        customerLocation: customerLocation ?? undefined,
+        onlinePayment,
+      });
+      if (ok) {
+        setPaymentSession(null);
+        setDetailProduct(null);
+        setAccountTab("subscriptions");
+        setSection("account");
+        setMessage("First delivery paid. Subscription plan scheduled successfully.");
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const renderCartSection = () => (
@@ -1908,9 +1969,15 @@ export default function CustomerShopPage() {
                         </div>
                         <div className="mt-1 text-[#202820]/70">
                           {sub.quantity} {sub.unit} · {sub.frequency.toUpperCase()} ·{" "}
-                          {formatINR(sub.unitPricePaise * sub.quantity)} / delivery · Next:{" "}
+                          {formatINR(sub.unitPricePaise * sub.quantity)} / delivery · Next planned:{" "}
                           <strong>{sub.nextDeliveryDate}</strong>
                         </div>
+                        {sub.initialPaymentAmountPaise && (
+                          <div className="mt-1 text-[10px] font-semibold text-[#168447]">
+                            First delivery paid {formatINR(sub.initialPaymentAmountPaise)} ·{" "}
+                            {sub.paymentProvider?.toUpperCase()}
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -2156,26 +2223,16 @@ export default function CustomerShopPage() {
                   className="rounded-[8px] border border-slate-300 bg-white px-2 py-1.5 font-bold"
                 />
               </div>
+              <p className="text-[11px] text-slate-600">
+                Pay {formatINR(detailProduct.sellingPricePaise * subQty)} now for the first delivery. Future deliveries are not automatically placed or charged.
+              </p>
               <button
                 type="button"
-                onClick={async () => {
-                  const ok = await mutateAccount({
-                    action: "create_subscription",
-                    storeId: activeStoreId || branches[0]?.id,
-                    productId: detailProduct.id,
-                    quantity: subQty,
-                    frequency: subFreq,
-                  });
-                  if (ok) {
-                    setDetailProduct(null);
-                    setAccountTab("subscriptions");
-                    setSection("account");
-                    setMessage("Subscription scheduled successfully.");
-                  }
-                }}
-                className="w-full rounded-[10px] border border-[#168447] bg-white py-2 font-bold text-[#168447] hover:bg-[#168447] hover:text-white"
+                disabled={submitting}
+                onClick={startSubscriptionCheckout}
+                className="w-full rounded-[10px] border border-[#168447] bg-white py-2 font-bold text-[#168447] hover:bg-[#168447] hover:text-white disabled:opacity-50"
               >
-                Start {subFreq.toUpperCase()} Subscription
+                {submitting ? "Starting checkout…" : `Pay & Start ${subFreq.toUpperCase()} Plan`}
               </button>
             </div>
           </div>
@@ -2184,8 +2241,8 @@ export default function CustomerShopPage() {
 
       {showMapPicker && (
         <MapLocationPickerModal
-          initialLat={customerLocation?.latitude ?? 12.9784}
-          initialLon={customerLocation?.longitude ?? 77.6408}
+          initialLat={customerLocation?.latitude}
+          initialLon={customerLocation?.longitude}
           initialAddress={deliveryAddress}
           initialZipcode={deliveryZipcode}
           branchName={currentBranch?.name || "Pavan Traders"}
@@ -2207,7 +2264,11 @@ export default function CustomerShopPage() {
       {paymentSession && (
         <OnlinePaymentModal
           session={paymentSession}
-          onSuccess={(verified) => submitConfirmedOrder(verified)}
+          onSuccess={(verified) =>
+            paymentSession.purpose === "subscription"
+              ? completeSubscription(verified)
+              : submitConfirmedOrder(verified)
+          }
           onClose={() => setPaymentSession(null)}
         />
       )}

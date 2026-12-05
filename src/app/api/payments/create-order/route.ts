@@ -16,19 +16,30 @@ import {
 import { HttpError } from "@/lib/server/auth";
 import { createPhonePeCheckout, getPhonePeConfig } from "@/lib/server/phonepe";
 
-const createOrderPaymentSchema = z.object({
-  storeId: z.string().min(1),
-  deliveryZipcode: z.string().regex(/^\d{5,6}$/, "Valid 5 or 6 digit zipcode required"),
-  couponCode: z.string().max(32).optional(),
-  items: z
-    .array(
-      z.object({
-        productId: z.string().min(1),
-        quantity: z.number().int().positive(),
-      })
-    )
-    .min(1),
-});
+const createOrderPaymentSchema = z.union([
+  z.object({
+    purpose: z.literal("subscription"),
+    storeId: z.string().min(1),
+    deliveryZipcode: z.string().regex(/^\d{5,6}$/),
+    productId: z.string().min(1),
+    quantity: z.number().int().positive(),
+    frequency: z.enum(["daily", "weekly", "monthly"]),
+  }),
+  z.object({
+    purpose: z.literal("order").optional(),
+    storeId: z.string().min(1),
+    deliveryZipcode: z.string().regex(/^\d{5,6}$/, "Valid 5 or 6 digit zipcode required"),
+    couponCode: z.string().max(32).optional(),
+    items: z
+      .array(
+        z.object({
+          productId: z.string().min(1),
+          quantity: z.number().int().positive(),
+        })
+      )
+      .min(1),
+  }),
+]);
 
 export async function POST(req: NextRequest) {
   try {
@@ -38,13 +49,40 @@ export async function POST(req: NextRequest) {
     const state = await getDatabaseState();
     const user = assertAuthorized(await getCurrentUserFromSession(state), "storefront:order");
     const storeId = resolveStoreIdForUser(user, parsed.storeId, state);
+    const isSubscription = parsed.purpose === "subscription";
+    const store = state.stores.find((branch) => branch.id === storeId);
+    let amountPaise: number;
 
-    const quote = calculateOnlineOrderQuoteInState(state, user, {
-      storeId,
-      deliveryZipcode: parsed.deliveryZipcode,
-      couponCode: parsed.couponCode,
-      items: parsed.items,
-    });
+    if (parsed.purpose === "subscription") {
+      const isServiceable =
+        !store?.restrictDeliveryToZipcodes ||
+        store.serviceableZipcodes.some(
+          (zipcode) => zipcode.isActive && zipcode.code === parsed.deliveryZipcode
+        );
+      if (!isServiceable) {
+        throw new HttpError(400, `Delivery is not available in zipcode ${parsed.deliveryZipcode}`);
+      }
+      const product = state.products.find(
+        (item) =>
+          item.id === parsed.productId &&
+          item.businessId === user.businessId &&
+          item.isActive &&
+          !item.deletedAt
+      );
+      if (!product) throw new HttpError(404, "Subscription product not found");
+      amountPaise = product.sellingPricePaise * parsed.quantity;
+      if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+        throw new HttpError(400, "Invalid subscription plan amount");
+      }
+    } else {
+      const quote = calculateOnlineOrderQuoteInState(state, user, {
+        storeId,
+        deliveryZipcode: parsed.deliveryZipcode,
+        couponCode: parsed.couponCode,
+        items: parsed.items,
+      });
+      amountPaise = quote.grandTotalPaise;
+    }
 
     const business = state.businesses.find((b) => b.id === user.businessId);
     const upiId = business?.upiId || "pavantraders@upi";
@@ -57,30 +95,30 @@ export async function POST(req: NextRequest) {
     const upiUri = buildUpiPaymentUri({
       upiId,
       businessName,
-      amountPaise: quote.grandTotalPaise,
+      amountPaise,
       reference,
-      note: `${quote.store.code} Grocery Order`,
+      note: isSubscription ? `Subscription ${reference}` : `${store?.code} Grocery Order`,
     });
 
     const rzpKeyId = process.env.RAZORPAY_KEY_ID?.trim();
     const rzpSecret = process.env.RAZORPAY_KEY_SECRET?.trim();
-    const preferredGateway = process.env.PAYMENT_GATEWAY?.trim().toLowerCase();
+    const preferredGateway = process.env.PAYMENT_GATEWAY?.trim().toLowerCase() || "phonepe";
     const phonepeConfig = getPhonePeConfig();
 
+    if (preferredGateway !== "phonepe" && preferredGateway !== "razorpay") {
+      throw new HttpError(500, "PAYMENT_GATEWAY must be set to phonepe or razorpay");
+    }
     if (preferredGateway === "phonepe" && !phonepeConfig) {
       throw new HttpError(503, "PhonePe is selected but its credentials are not configured");
     }
 
-    const usePhonePe =
-      phonepeConfig &&
-      (preferredGateway === "phonepe" ||
-        (preferredGateway !== "razorpay" && (!rzpKeyId || !rzpSecret)));
+    const usePhonePe = preferredGateway === "phonepe" && Boolean(phonepeConfig);
 
     if (usePhonePe) {
       const merchantOrderId = createPhonePeMerchantOrderId({
         businessId: user.businessId,
         userId: user.id,
-        amountPaise: quote.grandTotalPaise,
+        amountPaise,
       });
       const returnUrl = new URL("/payments/phonepe/return", req.url);
       returnUrl.searchParams.set("merchantOrderId", merchantOrderId);
@@ -88,15 +126,16 @@ export async function POST(req: NextRequest) {
       try {
         const phonepeRedirectUrl = await createPhonePeCheckout({
           merchantOrderId,
-          amountPaise: quote.grandTotalPaise,
+          amountPaise,
           redirectUrl: returnUrl.toString(),
-          message: `Grocery order ${reference}`,
+          message: `${isSubscription ? "Subscription plan" : "Grocery order"} ${reference}`,
         });
         return NextResponse.json({
           mode: "phonepe",
+          purpose: isSubscription ? "subscription" : "order",
           phonepeMerchantOrderId: merchantOrderId,
           phonepeRedirectUrl,
-          amountPaise: quote.grandTotalPaise,
+          amountPaise,
           currency: "INR",
           reference,
           upiId,
@@ -107,12 +146,12 @@ export async function POST(req: NextRequest) {
           customerPhone: user.phone,
         });
       } catch (phonepeError) {
-        if (preferredGateway === "phonepe") throw phonepeError;
+        if (preferredGateway === "phonepe" || isSubscription) throw phonepeError;
         console.warn("PhonePe checkout creation failed; falling back to another payment method");
       }
     }
 
-    if (preferredGateway !== "phonepe" && rzpKeyId && rzpSecret) {
+    if (preferredGateway === "razorpay" && rzpKeyId && rzpSecret) {
       try {
         const authHeader = Buffer.from(`${rzpKeyId}:${rzpSecret}`).toString("base64");
         const res = await fetch("https://api.razorpay.com/v1/orders", {
@@ -122,12 +161,13 @@ export async function POST(req: NextRequest) {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            amount: quote.grandTotalPaise,
+            amount: amountPaise,
             currency: "INR",
             receipt: reference,
             notes: {
-              storeId: quote.store.id,
+              storeId,
               customerId: user.id,
+              purpose: isSubscription ? "subscription" : "order",
             },
           }),
         });
@@ -135,9 +175,10 @@ export async function POST(req: NextRequest) {
           const rzpOrder = (await res.json()) as { id: string; amount: number; currency: string };
           return NextResponse.json({
             mode: "razorpay",
+            purpose: isSubscription ? "subscription" : "order",
             keyId: rzpKeyId,
             razorpayOrderId: rzpOrder.id,
-            amountPaise: quote.grandTotalPaise,
+            amountPaise,
             currency: "INR",
             reference,
             upiId,
@@ -153,9 +194,17 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    if (isSubscription) {
+      throw new HttpError(
+        503,
+        "Subscription checkout requires configured PhonePe or Razorpay credentials"
+      );
+    }
+
     return NextResponse.json({
       mode: "upi_qr",
-      amountPaise: quote.grandTotalPaise,
+      purpose: "order",
+      amountPaise,
       currency: "INR",
       reference,
       upiId,

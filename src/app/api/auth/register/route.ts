@@ -1,9 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
-import { mutateDatabaseState } from "@/lib/server/repository";
+import { getDatabaseState, mutateDatabaseState } from "@/lib/server/repository";
 import { setSessionCookie } from "@/lib/server/auth";
 import { handleApiError } from "@/lib/server/api-helpers";
 import { registerSchema } from "@/lib/validation/schemas";
 import { registerUserAccount } from "@/lib/server/store-engine";
+
+export async function GET() {
+  try {
+    const state = await getDatabaseState();
+    return NextResponse.json({ setupRequired: state.businesses.length === 0 });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
 
 export async function POST(req: NextRequest) {
   try {

@@ -31,6 +31,20 @@ const accountMutationSchema = z.discriminatedUnion("action", [
     productId: z.string().min(1),
     quantity: z.number().int().positive(),
     frequency: z.enum(["daily", "weekly", "monthly"]),
+    deliveryAddress: z.string().min(5).max(240),
+    deliveryZipcode: z.string().regex(/^\d{5,6}$/),
+    customerLocation: z
+      .object({
+        latitude: z.number().min(-90).max(90),
+        longitude: z.number().min(-180).max(180),
+      })
+      .optional(),
+    onlinePayment: z.object({
+      provider: z.enum(["razorpay", "phonepe"]),
+      paymentOrderId: z.string().optional(),
+      transactionId: z.string().min(4),
+      proofToken: z.string().min(10),
+    }),
   }),
   z.object({
     action: z.literal("update_subscription"),

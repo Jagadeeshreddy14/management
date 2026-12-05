@@ -18,13 +18,13 @@ export function StoresCoverageMap({ stores }: { stores: StoreBranch[] }) {
       if (cancelled || !containerRef.current) return;
 
       const first = stores.find((s) => s.latitude && s.longitude);
-      const centerLat = first?.latitude ?? 12.9716;
-      const centerLon = first?.longitude ?? 77.5946;
+      const centerLat = first?.latitude ?? 20.5937;
+      const centerLon = first?.longitude ?? 78.9629;
 
       if (!mapRef.current) {
         const map = L.map(containerRef.current, {
           center: [centerLat, centerLon],
-          zoom: 11,
+          zoom: first ? 11 : 5,
         });
         L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
           attribution: "&copy; OpenStreetMap",

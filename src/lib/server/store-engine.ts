@@ -104,6 +104,10 @@ export function registerUserAccount(
     password: string;
     role: UserRole;
     businessName?: string;
+    businessAddress?: string;
+    businessCity?: string;
+    businessState?: string;
+    businessPincode?: string;
     vehicleNumber?: string;
     storeId?: string;
   }
@@ -114,19 +118,36 @@ export function registerUserAccount(
   if (exists) {
     throw new HttpError(409, "An account with this email already exists");
   }
+  if (state.businesses.length === 0 && input.role !== "shop_owner") {
+    throw new HttpError(400, "Create the first shop owner account to set up this website");
+  }
 
   const now = new Date().toISOString();
 
   if (input.role === "shop_owner") {
+    const businessAddress = input.businessAddress?.trim();
+    const businessCity = input.businessCity?.trim();
+    const businessState = input.businessState?.trim();
+    const businessPincode = input.businessPincode?.trim();
+    if (
+      !businessAddress ||
+      !businessCity ||
+      !businessState ||
+      !businessPincode ||
+      !/^\d{6}$/.test(businessPincode)
+    ) {
+      throw new HttpError(400, "Enter the business address, city, state, and 6-digit PIN code");
+    }
+
     const businessId = uid("biz");
     const storeId = uid("store");
     const biz: Business = {
       id: businessId,
       name: input.businessName || `${input.name}'s Kirana Store`,
-      address: "Main Market Road",
-      city: "Bengaluru",
-      state: "Karnataka",
-      pincode: "560001",
+      address: businessAddress,
+      city: businessCity,
+      state: businessState,
+      pincode: businessPincode,
       phone: input.phone,
       email: input.email,
       taxPricingMode: "inclusive",
@@ -144,8 +165,6 @@ export function registerUserAccount(
       code: "MAIN-01",
       address: biz.address,
       phone: input.phone,
-      latitude: 12.9716,
-      longitude: 77.5946,
       operatingHours: "06:30 - 22:30",
       isPrimary: true,
       isActive: true,
@@ -162,7 +181,7 @@ export function registerUserAccount(
       serviceableZipcodes: [
         {
           code: biz.pincode,
-          areaName: biz.city,
+          areaName: `${biz.city}, ${biz.state}`,
           deliveryChargePaise: 2500,
           isActive: true,
         },
@@ -201,7 +220,7 @@ export function registerUserAccount(
     return toSafeUser(owner);
   }
 
-  // Staff / Delivery / Customer registration attached to primary demo business unless specified
+  // Staff / delivery / customer registrations attach to the first available business.
   const targetBiz = state.businesses[0];
   if (!targetBiz) {
     throw new HttpError(400, "No active business found");
@@ -1901,6 +1920,15 @@ export function updateCustomerAccountInState(
         productId: string;
         quantity: number;
         frequency: "daily" | "weekly" | "monthly";
+        deliveryAddress: string;
+        deliveryZipcode: string;
+        customerLocation?: { latitude: number; longitude: number };
+        onlinePayment: {
+          provider: "razorpay" | "phonepe";
+          paymentOrderId?: string;
+          transactionId: string;
+          proofToken: string;
+        };
       }
     | {
         action: "update_subscription";
@@ -1934,11 +1962,53 @@ export function updateCustomerAccountInState(
       ? profile.wishlistProductIds!.filter((id) => id !== input.productId)
       : [...profile.wishlistProductIds!, input.productId];
   } else if (input.action === "create_subscription") {
+    const store = state.stores.find(
+      (branch) =>
+        branch.id === input.storeId &&
+        branch.businessId === user.businessId &&
+        branch.isActive &&
+        branch.acceptsOrders
+    );
+    if (!store) throw new HttpError(404, "Subscription store is unavailable");
+    if (
+      store.restrictDeliveryToZipcodes &&
+      !store.serviceableZipcodes.some(
+        (zipcode) => zipcode.isActive && zipcode.code === input.deliveryZipcode.trim()
+      )
+    ) {
+      throw new HttpError(
+        400,
+        `Delivery is not available in zipcode ${input.deliveryZipcode.trim()}`
+      );
+    }
+
     const product = state.products.find(
-      (p) => p.id === input.productId && p.businessId === user.businessId && !p.deletedAt
+      (p) =>
+        p.id === input.productId &&
+        p.businessId === user.businessId &&
+        p.isActive &&
+        !p.deletedAt
     );
     if (!product) throw new HttpError(404, "Product not found");
-    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)
+    const quantity = Math.max(1, input.quantity);
+    const amountPaise = product.sellingPricePaise * quantity;
+    const validPayment =
+      Number.isSafeInteger(amountPaise) &&
+      amountPaise > 0 &&
+      verifyPaymentProofToken(input.onlinePayment.proofToken, {
+        businessId: user.businessId,
+        userId: user.id,
+        amountPaise,
+        provider: input.onlinePayment.provider,
+        paymentOrderId: input.onlinePayment.paymentOrderId,
+        transactionId: input.onlinePayment.transactionId,
+      });
+    if (!validPayment) {
+      throw new HttpError(400, "Subscription payment could not be verified. Please retry checkout.");
+    }
+
+    const intervalDays = input.frequency === "daily" ? 1 : input.frequency === "weekly" ? 7 : 30;
+    const nextDelivery = new Date(Date.now() + intervalDays * 24 * 60 * 60 * 1000)
       .toISOString()
       .slice(0, 10);
     profile.subscriptions!.unshift({
@@ -1948,11 +2018,18 @@ export function updateCustomerAccountInState(
       productName: product.name,
       unit: product.unit,
       unitPricePaise: product.sellingPricePaise,
-      quantity: Math.max(1, input.quantity),
+      quantity,
       frequency: input.frequency,
       status: "active",
-      nextDeliveryDate: tomorrow,
+      nextDeliveryDate: nextDelivery,
       skippedDates: [],
+      deliveryAddress: input.deliveryAddress.trim(),
+      deliveryZipcode: input.deliveryZipcode.trim(),
+      customerLocation: input.customerLocation,
+      initialPaymentAmountPaise: amountPaise,
+      paymentProvider: input.onlinePayment.provider,
+      paymentOrderId: input.onlinePayment.paymentOrderId,
+      paymentTransactionId: input.onlinePayment.transactionId,
       createdAt: now,
     });
   } else if (input.action === "update_subscription") {

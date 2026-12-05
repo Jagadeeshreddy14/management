@@ -656,15 +656,6 @@ export default function ExpressScanInvoicePage() {
                   Invoice Cart ({cart.reduce((s, l) => s + l.quantity, 0)})
                 </h2>
               </div>
-              {cart.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setCart([])}
-                  className="text-xs font-semibold text-rose-600 hover:underline"
-                >
-                  Clear All
-                </button>
-              )}
             </div>
 
             {computedLines.length === 0 ? (

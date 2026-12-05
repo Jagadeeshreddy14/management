@@ -57,6 +57,33 @@ export async function POST(req: NextRequest) {
         throw new HttpError(400, "Invalid Razorpay payment signature");
       }
 
+      const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+      if (!keyId) {
+        throw new HttpError(503, "Razorpay API credentials are not configured");
+      }
+      const authHeader = Buffer.from(`${keyId}:${secret}`).toString("base64");
+      const paymentResponse = await fetch(
+        `https://api.razorpay.com/v1/payments/${encodeURIComponent(parsed.razorpayPaymentId)}`,
+        { headers: { Authorization: `Basic ${authHeader}` }, cache: "no-store" }
+      );
+      if (!paymentResponse.ok) {
+        throw new HttpError(502, "Could not confirm payment status with Razorpay");
+      }
+      const paymentDetails = (await paymentResponse.json()) as {
+        order_id?: string;
+        amount?: number;
+        currency?: string;
+        status?: string;
+      };
+      if (
+        paymentDetails.order_id !== parsed.razorpayOrderId ||
+        paymentDetails.amount !== parsed.amountPaise ||
+        paymentDetails.currency !== "INR" ||
+        paymentDetails.status !== "captured"
+      ) {
+        throw new HttpError(400, "Razorpay has not captured the expected payment amount");
+      }
+
       const proofToken = signPaymentProofToken({
         businessId: user.businessId,
         userId: user.id,

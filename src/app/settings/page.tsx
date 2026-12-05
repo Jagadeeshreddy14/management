@@ -705,7 +705,7 @@ export default function SettingsPage() {
                     <input
                       required
                       maxLength={6}
-                      placeholder="Zipcode (560038)"
+                      placeholder="6-digit PIN code"
                       value={zipCodeInput}
                       onChange={(e) => setZipCodeInput(e.target.value)}
                       className="col-span-4 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"

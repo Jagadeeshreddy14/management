@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { calculateBillTotals, calculateLineAmounts } from "@/lib/money";
 import { assertAuthorized, toSafeUser } from "@/lib/server/auth";
-import { createSeedDatabaseState } from "@/lib/server/seed";
+import { createEmptyDatabaseState, createSeedDatabaseState } from "@/lib/server/seed";
 import {
   authenticateUser,
   createOnlineDeliveryOrderInState,
@@ -33,6 +33,46 @@ import {
   verifyPhonePeMerchantOrderId,
   verifyRazorpayPaymentSignature,
 } from "@/lib/server/payments";
+
+describe("Fresh workspace bootstrap", () => {
+  it("starts empty and creates the first owner using submitted business details", () => {
+    const state = createEmptyDatabaseState();
+    assert.equal(state.businesses.length, 0);
+    assert.equal(state.products.length, 0);
+    assert.equal(state.users.length, 0);
+
+    assert.throws(
+      () =>
+        registerUserAccount(state, {
+          name: "Customer Name",
+          email: "customer@example.test",
+          phone: "9876543210",
+          password: "secure-pass",
+          role: "customer",
+        }),
+      /Create the first shop owner account/
+    );
+
+    const owner = registerUserAccount(state, {
+      name: "New Owner",
+      email: "owner@example.test",
+      phone: "9876543210",
+      password: "secure-pass",
+      role: "shop_owner",
+      businessName: "Fresh Market",
+      businessAddress: "25 Market Street",
+      businessCity: "Pune",
+      businessState: "Maharashtra",
+      businessPincode: "411001",
+    });
+
+    assert.equal(owner.role, "shop_owner");
+    assert.equal(state.businesses[0].city, "Pune");
+    assert.equal(state.businesses[0].pincode, "411001");
+    assert.equal(state.stores[0].latitude, undefined);
+    assert.equal(state.stores[0].longitude, undefined);
+  });
+});
 
 describe("KiranaPro GST & Precision Money Calculations", () => {
   it("computes tax-inclusive CGST/SGST accurately in integer paise", () => {
@@ -110,6 +150,87 @@ describe("PhonePe payment order claims", () => {
       }),
       null
     );
+  });
+});
+
+describe("Paid customer subscription plans", () => {
+  it("rejects unverified plans and records the paid first delivery", () => {
+    const state = createSeedDatabaseState();
+    const customerRaw = state.users.find((user) => user.role === "customer");
+    const product = state.products.find((item) => item.id === "prod_aashirvaad_5kg");
+    const store = state.stores.find((item) => item.id === "store_indiranagar");
+    assert.ok(customerRaw && product && store);
+    const customer = toSafeUser(customerRaw);
+    const quantity = 2;
+    const amountPaise = product.sellingPricePaise * quantity;
+
+    assert.throws(
+      () =>
+        updateCustomerAccountInState(state, customer, {
+          action: "create_subscription",
+          storeId: store.id,
+          productId: product.id,
+          quantity,
+          frequency: "weekly",
+          deliveryAddress: "14, 7th Cross, Indiranagar",
+          deliveryZipcode: "560038",
+          onlinePayment: {
+            provider: "phonepe",
+            paymentOrderId: "PP-invalid",
+            transactionId: "txn_invalid",
+            proofToken: "not-a-valid-proof",
+          },
+        }),
+      /Subscription payment could not be verified/
+    );
+
+    const paymentOrderId = "PP-weekly-plan-123";
+    const transactionId = "phonepe-txn-123";
+    const proofToken = signPaymentProofToken({
+      businessId: customer.businessId,
+      userId: customer.id,
+      amountPaise,
+      provider: "phonepe",
+      paymentOrderId,
+      transactionId,
+    });
+    const profile = updateCustomerAccountInState(state, customer, {
+      action: "create_subscription",
+      storeId: store.id,
+      productId: product.id,
+      quantity,
+      frequency: "weekly",
+      deliveryAddress: "14, 7th Cross, Indiranagar",
+      deliveryZipcode: "560038",
+      onlinePayment: {
+        provider: "phonepe",
+        paymentOrderId,
+        transactionId,
+        proofToken,
+      },
+    });
+
+    assert.equal(profile.subscriptions?.[0].initialPaymentAmountPaise, amountPaise);
+    assert.equal(profile.subscriptions?.[0].paymentTransactionId, transactionId);
+    assert.equal(profile.subscriptions?.[0].deliveryZipcode, "560038");
+  });
+});
+
+describe("Indiranagar delivery PIN coverage", () => {
+  it("accepts Bengaluru PIN 560060 for the Indiranagar branch", () => {
+    const state = createSeedDatabaseState();
+    const customer = toSafeUser(state.users.find((user) => user.role === "customer")!);
+    const branch = state.stores.find((store) => store.id === "store_indiranagar")!;
+
+    const order = createOnlineDeliveryOrderInState(state, customer, {
+      storeId: branch.id,
+      deliveryAddress: "Kengeri, Bengaluru",
+      deliveryZipcode: "560060",
+      paymentMethod: "cod",
+      items: [{ productId: "prod_tata_tea", quantity: 1 }],
+    });
+
+    assert.equal(order.deliveryZipcode, "560060");
   });
 });
 
@@ -447,12 +568,31 @@ describe("KiranaPro RBAC & Account Security", () => {
     });
     assert.ok(afterWish.wishlistProductIds?.includes("prod_tomatoes"));
 
+    const milk = state.products.find((product) => product.id === "prod_amul_milk")!;
+    const subscriptionOrderId = "PP-daily-plan-123";
+    const subscriptionTransactionId = "phonepe-subscription-123";
+    const subscriptionProof = signPaymentProofToken({
+      businessId: customer.businessId,
+      userId: customer.id,
+      amountPaise: milk.sellingPricePaise * 2,
+      provider: "phonepe",
+      paymentOrderId: subscriptionOrderId,
+      transactionId: subscriptionTransactionId,
+    });
     const afterSub = updateCustomerAccountInState(state, customer, {
       action: "create_subscription",
       storeId: "store_indiranagar",
       productId: "prod_amul_milk",
       quantity: 2,
       frequency: "daily",
+      deliveryAddress: "14, 7th Cross, Indiranagar",
+      deliveryZipcode: "560038",
+      onlinePayment: {
+        provider: "phonepe",
+        paymentOrderId: subscriptionOrderId,
+        transactionId: subscriptionTransactionId,
+        proofToken: subscriptionProof,
+      },
     });
     const newSub = afterSub.subscriptions![0];
     assert.equal(newSub.status, "active");

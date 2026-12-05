@@ -9,6 +9,16 @@ import {
 import { getCurrentUserFromSession, handleApiError } from "@/lib/server/api-helpers";
 import { loginSchema } from "@/lib/validation/schemas";
 import { authenticateUser } from "@/lib/server/store-engine";
+import { createSeedDatabaseState } from "@/lib/server/seed";
+
+const DEMO_USER_IDS = new Set([
+  "usr_owner_1",
+  "usr_manager_1",
+  "usr_cashier_1",
+  "usr_inv_1",
+  "usr_delivery_1",
+  "usr_customer_1",
+]);
 
 export async function GET() {
   try {
@@ -29,14 +39,26 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
 
-    // Quick demo role switch (only for pre-seeded demo accounts in non-strict mode)
-    if (body?.demoUserId && typeof body.demoUserId === "string") {
-      const state = await getDatabaseState();
-      const target = state.users.find((u) => u.id === body.demoUserId);
-      if (!target) throw new HttpError(404, "Demo account not found");
-      if (target.status !== "active") {
-        throw new HttpError(403, `Account is ${target.status}`);
+    if (typeof body?.demoUserId === "string") {
+      if (process.env.NODE_ENV === "production") {
+        throw new HttpError(404, "Demo login is unavailable");
       }
+      if (!DEMO_USER_IDS.has(body.demoUserId)) {
+        throw new HttpError(404, "Demo account not found");
+      }
+
+      const target = await mutateDatabaseState((state) => {
+        const isEmpty = Object.values(state).every(
+          (collection) => Array.isArray(collection) && collection.length === 0
+        );
+        if (isEmpty) Object.assign(state, createSeedDatabaseState());
+
+        const user = state.users.find((candidate) => candidate.id === body.demoUserId);
+        if (!user || user.status !== "active") {
+          throw new HttpError(404, "Demo account is unavailable in this workspace");
+        }
+        return user;
+      });
       await setSessionCookie(target);
       return NextResponse.json({ user: toSafeUser(target) });
     }

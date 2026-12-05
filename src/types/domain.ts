@@ -364,6 +364,13 @@ export interface CustomerSubscription {
   status: "active" | "paused";
   nextDeliveryDate: string;
   skippedDates: string[];
+  deliveryAddress?: string;
+  deliveryZipcode?: string;
+  customerLocation?: { latitude: number; longitude: number };
+  initialPaymentAmountPaise?: number;
+  paymentProvider?: "razorpay" | "phonepe";
+  paymentOrderId?: string;
+  paymentTransactionId?: string;
   createdAt: string;
 }
 

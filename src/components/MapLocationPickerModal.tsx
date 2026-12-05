@@ -17,6 +17,8 @@ interface SearchResult {
   latitude: number;
   longitude: number;
   zipcode: string;
+  areaName: string;
+  placeType: string;
 }
 
 interface MapLocationPickerModalProps {
@@ -37,8 +39,8 @@ interface MapLocationPickerModalProps {
 }
 
 export function MapLocationPickerModal({
-  initialLat = 12.9784,
-  initialLon = 77.6408,
+  initialLat,
+  initialLon,
   initialAddress = "",
   initialZipcode = "",
   branchName = "Store",
@@ -47,16 +49,25 @@ export function MapLocationPickerModal({
   onConfirm,
   onClose,
 }: MapLocationPickerModalProps) {
+  const hasInitialLocation =
+    Number.isFinite(initialLat) && Number.isFinite(initialLon);
+  const mapLat = hasInitialLocation ? initialLat! : 20.5937;
+  const mapLon = hasInitialLocation ? initialLon! : 78.9629;
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LType.Map | null>(null);
   const markerRef = useRef<LType.Marker | null>(null);
+  const reverseLookupRef = useRef(0);
+  const gpsWatchRef = useRef<number | null>(null);
+  const gpsTimeoutRef = useRef<number | null>(null);
+  const bestGpsPositionRef = useRef<GeolocationPosition | null>(null);
 
-  const [lat, setLat] = useState(initialLat);
-  const [lon, setLon] = useState(initialLon);
+  const [lat, setLat] = useState(mapLat);
+  const [lon, setLon] = useState(mapLon);
   const [address, setAddress] = useState(initialAddress);
   const [zipcode, setZipcode] = useState(initialZipcode);
   const [resolving, setResolving] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [gpsAccuracyMeters, setGpsAccuracyMeters] = useState<number | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
@@ -66,8 +77,10 @@ export function MapLocationPickerModal({
   );
 
   const resolveCoords = async (nextLat: number, nextLon: number) => {
+    const lookupId = ++reverseLookupRef.current;
     setLat(nextLat);
     setLon(nextLon);
+    setGpsAccuracyMeters(null);
     setResolving(true);
     try {
       const res = await fetch(
@@ -77,15 +90,17 @@ export function MapLocationPickerModal({
       );
       if (res.ok) {
         const data = await res.json();
+        if (lookupId !== reverseLookupRef.current) return;
         if (data.address) setAddress(data.address);
         if (data.zipcode && /^\d{5,6}$/.test(data.zipcode)) {
           setZipcode(data.zipcode);
+          setStatusNote(`PIN ${data.zipcode} found for this location. Verify it before confirming.`);
         }
       }
     } catch {
       // Keep manual address/zipcode editable when offline
     } finally {
-      setResolving(false);
+      if (lookupId === reverseLookupRef.current) setResolving(false);
     }
   };
 
@@ -98,8 +113,8 @@ export function MapLocationPickerModal({
       if (cancelled || !mapContainerRef.current) return;
 
       const map = L.map(mapContainerRef.current, {
-        center: [initialLat, initialLon],
-        zoom: 15,
+        center: [mapLat, mapLon],
+        zoom: hasInitialLocation ? 15 : 5,
       });
 
       L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -114,7 +129,7 @@ export function MapLocationPickerModal({
         iconAnchor: [15, 30],
       });
 
-      const marker = L.marker([initialLat, initialLon], {
+      const marker = L.marker([mapLat, mapLon], {
         draggable: true,
         icon: pinIcon,
       }).addTo(map);
@@ -148,6 +163,12 @@ export function MapLocationPickerModal({
     return () => {
       cancelled = true;
       ro?.disconnect();
+      if (gpsWatchRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(gpsWatchRef.current);
+      }
+      if (gpsTimeoutRef.current !== null) {
+        window.clearTimeout(gpsTimeoutRef.current);
+      }
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;
@@ -165,34 +186,100 @@ export function MapLocationPickerModal({
     if (!skipReverse) {
       resolveCoords(nextLat, nextLon);
     } else {
+      reverseLookupRef.current += 1;
+      setResolving(false);
+      setGpsAccuracyMeters(null);
       setLat(nextLat);
       setLon(nextLon);
     }
   };
 
   const handleUseLiveGps = () => {
-    if (!("geolocation" in navigator)) {
+    if (!navigator.geolocation) {
       setStatusNote("Geolocation is not supported by your browser.");
       return;
     }
+    if (!window.isSecureContext) {
+      setStatusNote("Precise location requires HTTPS. Open this site over a secure connection.");
+      return;
+    }
+
+    if (gpsWatchRef.current !== null) {
+      navigator.geolocation.clearWatch(gpsWatchRef.current);
+    }
+    if (gpsTimeoutRef.current !== null) {
+      window.clearTimeout(gpsTimeoutRef.current);
+    }
+    bestGpsPositionRef.current = null;
     setLocating(true);
-    setStatusNote("Fetching live GPS position…");
-    navigator.geolocation.getCurrentPosition(
+    setGpsAccuracyMeters(null);
+    setStatusNote("Locking onto the most accurate GPS position…");
+
+    let finished = false;
+    const finishWithPosition = (position: GeolocationPosition) => {
+      if (finished) return;
+      finished = true;
+      if (gpsWatchRef.current !== null) {
+        navigator.geolocation.clearWatch(gpsWatchRef.current);
+        gpsWatchRef.current = null;
+      }
+      if (gpsTimeoutRef.current !== null) {
+        window.clearTimeout(gpsTimeoutRef.current);
+        gpsTimeoutRef.current = null;
+      }
+      const accuracy = Math.max(1, Math.round(position.coords.accuracy));
+      setLocating(false);
+      setStatusNote(`GPS fix within about ${accuracy} m. Drag the pin to fine-tune the doorstep.`);
+      movePinTo(position.coords.latitude, position.coords.longitude);
+      setGpsAccuracyMeters(accuracy);
+    };
+
+    const finishWithError = (code: number) => {
+      if (finished) return;
+      finished = true;
+      if (gpsWatchRef.current !== null) {
+        navigator.geolocation.clearWatch(gpsWatchRef.current);
+        gpsWatchRef.current = null;
+      }
+      if (gpsTimeoutRef.current !== null) {
+        window.clearTimeout(gpsTimeoutRef.current);
+        gpsTimeoutRef.current = null;
+      }
+      setLocating(false);
+      setStatusNote(
+        code === 1
+          ? "Location permission denied. Allow location access, or pin the spot on the map."
+          : code === 2
+          ? "GPS signal unavailable. Move outdoors or pin the spot on the map."
+          : "Could not get a GPS fix. Try again or pin the spot on the map."
+      );
+    };
+
+    gpsWatchRef.current = navigator.geolocation.watchPosition(
       (pos) => {
-        setLocating(false);
-        setStatusNote("Live GPS pin placed. Drag pin to fine-tune doorstep spot.");
-        movePinTo(pos.coords.latitude, pos.coords.longitude);
+        if (
+          !bestGpsPositionRef.current ||
+          pos.coords.accuracy < bestGpsPositionRef.current.coords.accuracy
+        ) {
+          bestGpsPositionRef.current = pos;
+        }
+        if (pos.coords.accuracy <= 20) finishWithPosition(pos);
       },
       (err) => {
-        setLocating(false);
-        setStatusNote(
-          err.code === err.PERMISSION_DENIED
-            ? "Location permission denied. Click directly on the map or search an area."
-            : "Could not read GPS signal. Click directly on the map."
-        );
+        const bestPosition = bestGpsPositionRef.current;
+        if (bestPosition) finishWithPosition(bestPosition);
+        else finishWithError(err.code);
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 }
     );
+    gpsTimeoutRef.current = window.setTimeout(() => {
+      const bestPosition = bestGpsPositionRef.current;
+      if (bestPosition) {
+        finishWithPosition(bestPosition);
+      } else {
+        finishWithError(3);
+      }
+    }, 25000);
   };
 
   const handleSearch = async (e: React.FormEvent) => {
@@ -201,7 +288,9 @@ export function MapLocationPickerModal({
     setSearching(true);
     try {
       const res = await fetch(
-        `/api/location/search?q=${encodeURIComponent(searchQuery.trim())}`
+        `/api/location/search?q=${encodeURIComponent(searchQuery.trim())}&lat=${encodeURIComponent(
+          lat
+        )}&lon=${encodeURIComponent(lon)}`
       );
       if (res.ok) {
         const data = await res.json();
@@ -253,7 +342,7 @@ export function MapLocationPickerModal({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search area, street, or pincode (e.g. Indiranagar 560038)…"
+                placeholder="Search area, street, locality, or PIN code…"
                 className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-3 pl-8 text-xs outline-none focus:border-[#168447]"
               />
             </div>
@@ -294,7 +383,12 @@ export function MapLocationPickerModal({
                   }}
                   className="flex w-full items-center justify-between gap-2 py-2 text-left hover:bg-slate-50"
                 >
-                  <span className="line-clamp-1 text-slate-800">{res.displayName}</span>
+                  <span className="min-w-0 flex-1 text-left">
+                    <span className="block line-clamp-1 text-slate-800">{res.displayName}</span>
+                    <span className="block font-mono text-[10px] text-slate-500">
+                      {res.areaName || res.placeType} · {res.latitude.toFixed(6)}, {res.longitude.toFixed(6)}
+                    </span>
+                  </span>
                   {res.zipcode && (
                     <span className="shrink-0 rounded bg-[#168447]/10 px-2 py-0.5 font-mono text-[10px] font-bold text-[#168447]">
                       {res.zipcode}
@@ -309,7 +403,8 @@ export function MapLocationPickerModal({
           <div className="relative z-0 h-64 w-full shrink-0 overflow-hidden bg-slate-100 sm:h-80">
             <div ref={mapContainerRef} className="h-full w-full" />
             <div className="pointer-events-none absolute right-2 bottom-2 z-10 rounded-lg bg-white/95 px-2.5 py-1 font-mono text-[10px] font-semibold text-slate-700 shadow-xs">
-              Pin: {lat.toFixed(5)}, {lon.toFixed(5)}
+              Pin: {lat.toFixed(6)}, {lon.toFixed(6)}
+              {gpsAccuracyMeters !== null && ` · GPS ±${gpsAccuracyMeters} m`}
             </div>
           </div>
 
@@ -329,13 +424,13 @@ export function MapLocationPickerModal({
               </div>
               <div className="sm:col-span-4">
                 <label className="mb-1 block font-semibold text-slate-700">
-                  Delivery Zipcode
+                  Delivery PIN code (verify)
                 </label>
                 <input
                   maxLength={6}
                   value={zipcode}
                   onChange={(e) => setZipcode(e.target.value)}
-                  placeholder="560038"
+                  placeholder="6-digit PIN"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs font-bold"
                 />
               </div>
