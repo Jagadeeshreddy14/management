@@ -67,6 +67,13 @@ export interface Business {
   updatedAt: string;
 }
 
+export interface ServiceableZipcode {
+  code: string;
+  areaName: string;
+  deliveryChargePaise?: number;
+  isActive: boolean;
+}
+
 export interface StoreBranch {
   id: string;
   businessId: string;
@@ -77,6 +84,8 @@ export interface StoreBranch {
   isPrimary: boolean;
   isActive: boolean;
   onlineOrderingEnabled: boolean;
+  restrictDeliveryToZipcodes: boolean;
+  serviceableZipcodes: ServiceableZipcode[];
   createdAt: string;
   updatedAt: string;
 }
@@ -92,6 +101,7 @@ export interface UserAccount {
   role: UserRole;
   status: AccountStatus;
   passwordHash: string;
+  vehicleNumber?: string;
   approvedBy?: string;
   approvedAt?: string;
   lastLoginAt?: string;
@@ -109,6 +119,7 @@ export interface SafeUser {
   phone: string;
   role: UserRole;
   status: AccountStatus;
+  vehicleNumber?: string;
   lastLoginAt?: string;
   createdAt: string;
 }
@@ -377,3 +388,77 @@ export interface OfflineQueuedSale {
   lastError?: string;
   retryCount: number;
 }
+
+export type DeliveryOrderStatus =
+  | "placed"
+  | "confirmed"
+  | "packing"
+  | "ready_for_pickup"
+  | "assigned"
+  | "picked_up"
+  | "out_for_delivery"
+  | "delivered"
+  | "cancelled"
+  | "rejected"
+  | "failed";
+
+export interface DeliveryOrderItem {
+  productId: string;
+  productName: string;
+  unit: ProductUnit;
+  quantity: number;
+  unitPricePaise: number;
+  lineTotalPaise: number;
+}
+
+export interface DeliveryStatusHistoryEntry {
+  status: DeliveryOrderStatus;
+  note?: string;
+  updatedBy: string;
+  timestamp: string;
+}
+
+export interface LiveGpsLocation {
+  latitude: number;
+  longitude: number;
+  accuracyMeters?: number;
+  updatedAt: string;
+}
+
+export interface DeliveryOrder {
+  id: string;
+  orderNumber: string;
+  businessId: string;
+  storeId: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  deliveryAddress: string;
+  deliveryZipcode: string;
+  customerLocation?: {
+    latitude: number;
+    longitude: number;
+  };
+  liveLocation?: LiveGpsLocation;
+  deliveryInstructions?: string;
+  items: DeliveryOrderItem[];
+  subtotalPaise: number;
+  deliveryChargePaise: number;
+  grandTotalPaise: number;
+  paymentMethod: "cod" | "upi_on_delivery" | "prepaid_online";
+  paymentCollected: boolean;
+  collectedMethod?: "cash" | "upi";
+  deliveryOtp: string;
+  otpVerified: boolean;
+  status: DeliveryOrderStatus;
+  deliveryPersonId?: string;
+  deliveryPersonName?: string;
+  deliveryPersonPhone?: string;
+  vehicleNumber?: string;
+  deliveryEarningPaise: number;
+  failureReason?: string;
+  statusHistory: DeliveryStatusHistoryEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+

@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import type {
   AuditLog,
   Business,
+  DeliveryOrder,
+  DeliveryOrderStatus,
   Product,
   ReturnRecord,
   SafeUser,
@@ -17,7 +19,7 @@ import type {
 import type { DatabaseState } from "@/lib/server/seed";
 import { calculateBillTotals, calculateLineAmounts } from "@/lib/money";
 import { HttpError, hashPassword, toSafeUser, verifyPassword } from "@/lib/server/auth";
-import { hasPermission } from "@/lib/rbac";
+import { getRoleLabel, hasPermission } from "@/lib/rbac";
 
 function uid(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
@@ -56,14 +58,22 @@ export function appendAudit(
 
 export function authenticateUser(
   state: DatabaseState,
-  email: string,
-  password: string
+  identifier: string,
+  password: string,
+  expectedRole?: UserRole
 ): SafeUser {
+  const clean = identifier.trim().toLowerCase();
   const user = state.users.find(
-    (u) => u.email.toLowerCase() === email.trim().toLowerCase()
+    (u) => u.email.toLowerCase() === clean || u.phone === identifier.trim()
   );
   if (!user || !verifyPassword(password, user.passwordHash)) {
-    throw new HttpError(401, "Invalid email or password");
+    throw new HttpError(401, "Invalid email/mobile or password");
+  }
+  if (expectedRole && user.role !== expectedRole) {
+    throw new HttpError(
+      403,
+      `Role mismatch: this account is registered as ${getRoleLabel(user.role)}, not ${getRoleLabel(expectedRole)}`
+    );
   }
   if (user.status === "pending_approval") {
     throw new HttpError(403, "Your account is awaiting shop owner approval");
@@ -93,6 +103,7 @@ export function registerUserAccount(
     password: string;
     role: UserRole;
     businessName?: string;
+    vehicleNumber?: string;
     storeId?: string;
   }
 ): SafeUser {
@@ -135,6 +146,15 @@ export function registerUserAccount(
       isPrimary: true,
       isActive: true,
       onlineOrderingEnabled: true,
+      restrictDeliveryToZipcodes: true,
+      serviceableZipcodes: [
+        {
+          code: biz.pincode,
+          areaName: biz.city,
+          deliveryChargePaise: 2500,
+          isActive: true,
+        },
+      ],
       createdAt: now,
       updatedAt: now,
     };
@@ -191,11 +211,27 @@ export function registerUserAccount(
     phone: input.phone,
     role: input.role,
     status: isCustomer ? "active" : "pending_approval",
+    vehicleNumber:
+      input.role === "delivery_person" ? input.vehicleNumber?.trim() || undefined : undefined,
     passwordHash: hashPassword(input.password),
     createdAt: now,
     updatedAt: now,
   };
   state.users.push(newUser);
+  if (isCustomer) {
+    state.customers.push({
+      id: newUser.id,
+      businessId: targetBiz.id,
+      name: newUser.name,
+      phone: newUser.phone,
+      email: newUser.email,
+      creditLimitPaise: 200000,
+      outstandingUdhaarPaise: 0,
+      loyaltyPoints: 0,
+      totalPurchasesPaise: 0,
+      createdAt: now,
+    });
+  }
   appendAudit(state, {
     businessId: targetBiz.id,
     storeId,
@@ -1123,4 +1159,415 @@ export function processReturnInState(
   });
 
   return returnRecord;
+}
+
+export function createOnlineDeliveryOrderInState(
+  state: DatabaseState,
+  user: SafeUser,
+  input: {
+    storeId: string;
+    deliveryAddress: string;
+    deliveryZipcode: string;
+    customerLocation?: { latitude: number; longitude: number };
+    deliveryInstructions?: string;
+    paymentMethod: "cod" | "upi_on_delivery" | "prepaid_online";
+    items: Array<{ productId: string; quantity: number }>;
+  }
+): DeliveryOrder {
+  const store = state.stores.find(
+    (s) => s.id === input.storeId && s.businessId === user.businessId && s.isActive
+  );
+  if (!store) throw new HttpError(404, "Store branch not found");
+  if (!store.onlineOrderingEnabled) {
+    throw new HttpError(400, "Online ordering is currently paused for this branch");
+  }
+
+  const cleanZip = input.deliveryZipcode.trim();
+  if (!/^\d{5,6}$/.test(cleanZip)) {
+    throw new HttpError(400, "Please enter a valid 5 or 6 digit delivery zipcode/pincode");
+  }
+
+  const activeZipMatch = (store.serviceableZipcodes ?? []).find(
+    (z) => z.code === cleanZip && z.isActive
+  );
+  if (store.restrictDeliveryToZipcodes && !activeZipMatch) {
+    const allowedList = (store.serviceableZipcodes ?? [])
+      .filter((z) => z.isActive)
+      .map((z) => z.code)
+      .join(", ");
+    throw new HttpError(
+      400,
+      allowedList
+        ? `Delivery is not available in zipcode ${cleanZip} for ${store.name}. Available zipcodes: ${allowedList}`
+        : `Delivery is currently unavailable in zipcode ${cleanZip} for ${store.name}`
+    );
+  }
+
+  const now = new Date().toISOString();
+  const orderItems: DeliveryOrder["items"] = [];
+  let subtotalPaise = 0;
+
+  for (const reqItem of input.items) {
+    const product = state.products.find(
+      (p) =>
+        p.id === reqItem.productId &&
+        p.businessId === user.businessId &&
+        !p.deletedAt &&
+        p.isActive
+    );
+    if (!product) throw new HttpError(404, `Product ${reqItem.productId} not found`);
+
+    const inv = getOrCreateInventoryRecord(state, user.businessId, store.id, product.id);
+    if (inv.quantity < reqItem.quantity) {
+      throw new HttpError(
+        400,
+        `Insufficient stock for ${product.name}. Available: ${inv.quantity}`
+      );
+    }
+
+    inv.quantity -= reqItem.quantity;
+    inv.updatedAt = now;
+
+    const lineTotal = product.sellingPricePaise * reqItem.quantity;
+    subtotalPaise += lineTotal;
+
+    orderItems.push({
+      productId: product.id,
+      productName: product.name,
+      unit: product.unit,
+      quantity: reqItem.quantity,
+      unitPricePaise: product.sellingPricePaise,
+      lineTotalPaise: lineTotal,
+    });
+
+    state.movements.unshift({
+      id: uid("mov"),
+      businessId: user.businessId,
+      storeId: store.id,
+      productId: product.id,
+      productName: product.name,
+      movementType: "sale",
+      quantityDelta: -reqItem.quantity,
+      balanceAfter: inv.quantity,
+      reason: `Online order placed by ${user.name}`,
+      performedBy: user.name,
+      createdAt: now,
+    });
+  }
+
+  const baseZipCharge = activeZipMatch?.deliveryChargePaise ?? 2500;
+  const deliveryChargePaise = subtotalPaise >= 50000 ? 0 : baseZipCharge; // Free above ₹500
+  const grandTotalPaise = subtotalPaise + deliveryChargePaise;
+  const otp = String(crypto.randomInt(1000, 10000));
+  const seq = 500 + state.deliveryOrders.length + 1;
+
+  const order: DeliveryOrder = {
+    id: uid("ord"),
+    orderNumber: `ORD-${store.code.split("-")[0]}-${seq}`,
+    businessId: user.businessId,
+    storeId: store.id,
+    customerId: user.id,
+    customerName: user.name,
+    customerPhone: user.phone,
+    deliveryAddress: input.deliveryAddress,
+    deliveryZipcode: cleanZip,
+    customerLocation: input.customerLocation,
+    deliveryInstructions: input.deliveryInstructions,
+    items: orderItems,
+    subtotalPaise,
+    deliveryChargePaise,
+    grandTotalPaise,
+    paymentMethod: input.paymentMethod,
+    paymentCollected: input.paymentMethod === "prepaid_online",
+    deliveryOtp: otp,
+    otpVerified: false,
+    status: "placed",
+    deliveryEarningPaise: 3500,
+    statusHistory: [
+      {
+        status: "placed",
+        note: `Order placed for zipcode ${cleanZip}`,
+        updatedBy: user.name,
+        timestamp: now,
+      },
+    ],
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  state.deliveryOrders.unshift(order);
+
+  appendAudit(state, {
+    businessId: user.businessId,
+    storeId: store.id,
+    user,
+    action: "ONLINE_ORDER_PLACED",
+    entity: "delivery_order",
+    entityId: order.id,
+    details: `${order.orderNumber} placed for ${cleanZip} by ${user.name} (₹${(grandTotalPaise / 100).toFixed(2)})`,
+  });
+
+  return order;
+}
+
+export function manageBranchZipcodeInState(
+  state: DatabaseState,
+  user: SafeUser,
+  input: {
+    storeId: string;
+    action: "add" | "remove" | "toggle_active" | "set_restriction";
+    code?: string;
+    areaName?: string;
+    deliveryChargePaise?: number;
+    restrictDeliveryToZipcodes?: boolean;
+  }
+): StoreBranch {
+  if (!hasPermission(user.role, "settings:manage")) {
+    throw new HttpError(403, "Only shop owner or admin can manage delivery zipcodes");
+  }
+
+  const branch = state.stores.find(
+    (s) => s.id === input.storeId && s.businessId === user.businessId
+  );
+  if (!branch) throw new HttpError(404, "Store branch not found");
+
+  const now = new Date().toISOString();
+
+  if (input.action === "set_restriction") {
+    branch.restrictDeliveryToZipcodes = Boolean(input.restrictDeliveryToZipcodes);
+  } else if (input.action === "add") {
+    const code = (input.code || "").trim();
+    if (!/^\d{5,6}$/.test(code)) {
+      throw new HttpError(400, "Zipcode/pincode must be 5 or 6 digits");
+    }
+    const existing = branch.serviceableZipcodes.find((z) => z.code === code);
+    if (existing) {
+      existing.areaName = (input.areaName || existing.areaName).trim();
+      existing.deliveryChargePaise =
+        input.deliveryChargePaise ?? existing.deliveryChargePaise ?? 2500;
+      existing.isActive = true;
+    } else {
+      branch.serviceableZipcodes.push({
+        code,
+        areaName: (input.areaName || "Local Area").trim(),
+        deliveryChargePaise: input.deliveryChargePaise ?? 2500,
+        isActive: true,
+      });
+    }
+  } else if (input.action === "toggle_active") {
+    const code = (input.code || "").trim();
+    const target = branch.serviceableZipcodes.find((z) => z.code === code);
+    if (!target) throw new HttpError(404, "Zipcode not found");
+    target.isActive = !target.isActive;
+  } else if (input.action === "remove") {
+    const code = (input.code || "").trim();
+    branch.serviceableZipcodes = branch.serviceableZipcodes.filter(
+      (z) => z.code !== code
+    );
+  }
+
+  branch.updatedAt = now;
+  appendAudit(state, {
+    businessId: user.businessId,
+    storeId: branch.id,
+    user,
+    action: "DELIVERY_ZIPCODE_UPDATED",
+    entity: "store",
+    entityId: branch.id,
+    details: `${input.action} zipcode ${input.code || ""} on ${branch.name}`,
+  });
+
+  return branch;
+}
+
+export function updateDeliveryLiveLocationInState(
+  state: DatabaseState,
+  user: SafeUser,
+  input: {
+    orderId: string;
+    latitude: number;
+    longitude: number;
+    accuracyMeters?: number;
+  }
+): DeliveryOrder {
+  const order = state.deliveryOrders.find(
+    (o) => o.id === input.orderId && o.businessId === user.businessId
+  );
+  if (!order) throw new HttpError(404, "Delivery order not found");
+  if (user.role === "delivery_person" && order.deliveryPersonId !== user.id) {
+    throw new HttpError(403, "Not assigned to this order");
+  }
+  if (
+    order.status === "delivered" ||
+    order.status === "cancelled" ||
+    order.status === "failed"
+  ) {
+    throw new HttpError(400, "Tracking is stopped once delivery session ends");
+  }
+
+  const now = new Date().toISOString();
+  order.liveLocation = {
+    latitude: input.latitude,
+    longitude: input.longitude,
+    accuracyMeters: input.accuracyMeters,
+    updatedAt: now,
+  };
+  order.updatedAt = now;
+  return order;
+}
+
+export function updateDeliveryOrderInState(
+  state: DatabaseState,
+  user: SafeUser,
+  input: {
+    orderId: string;
+    action: "assign" | "accept" | "reject" | "advance" | "deliver" | "fail" | "cancel";
+    deliveryPersonId?: string;
+    nextStatus?: DeliveryOrderStatus;
+    otp?: string;
+    collectedMethod?: "cash" | "upi";
+    reason?: string;
+  }
+): DeliveryOrder {
+  const order = state.deliveryOrders.find(
+    (o) => o.id === input.orderId && o.businessId === user.businessId
+  );
+  if (!order) throw new HttpError(404, "Delivery order not found");
+
+  const now = new Date().toISOString();
+
+  if (input.action === "assign") {
+    if (!hasPermission(user.role, "delivery:assign")) {
+      throw new HttpError(403, "Only owners or managers can assign delivery personnel");
+    }
+    const rider = state.users.find(
+      (u) =>
+        u.id === input.deliveryPersonId &&
+        u.businessId === user.businessId &&
+        u.role === "delivery_person" &&
+        u.status === "active"
+    );
+    if (!rider) throw new HttpError(404, "Active delivery person not found");
+
+    order.deliveryPersonId = rider.id;
+    order.deliveryPersonName = rider.name;
+    order.deliveryPersonPhone = rider.phone;
+    order.vehicleNumber = rider.vehicleNumber;
+    order.status = "assigned";
+    order.updatedAt = now;
+    order.statusHistory.push({
+      status: "assigned",
+      note: `Assigned to ${rider.name}`,
+      updatedBy: user.name,
+      timestamp: now,
+    });
+    return order;
+  }
+
+  if (input.action === "cancel") {
+    const canCancel =
+      (user.role === "customer" && order.customerId === user.id && order.status === "placed") ||
+      hasPermission(user.role, "delivery:assign");
+    if (!canCancel) {
+      throw new HttpError(403, "Order cannot be cancelled at this stage");
+    }
+    order.status = "cancelled";
+    order.failureReason = input.reason || "Cancelled";
+    order.updatedAt = now;
+    order.statusHistory.push({
+      status: "cancelled",
+      note: order.failureReason,
+      updatedBy: user.name,
+      timestamp: now,
+    });
+    // Restock items
+    for (const item of order.items) {
+      const inv = getOrCreateInventoryRecord(
+        state,
+        user.businessId,
+        order.storeId,
+        item.productId
+      );
+      inv.quantity += item.quantity;
+      inv.updatedAt = now;
+    }
+    return order;
+  }
+
+  // Delivery execution actions (accept, reject, advance, deliver, fail)
+  if (!hasPermission(user.role, "delivery:execute")) {
+    throw new HttpError(403, "Permission denied for delivery execution");
+  }
+  if (user.role === "delivery_person" && order.deliveryPersonId !== user.id) {
+    throw new HttpError(403, "This order is not assigned to you");
+  }
+
+  if (input.action === "accept") {
+    order.status = "picked_up";
+    order.statusHistory.push({
+      status: "picked_up",
+      note: "Accepted & picked up by rider",
+      updatedBy: user.name,
+      timestamp: now,
+    });
+  } else if (input.action === "reject") {
+    order.status = "rejected";
+    order.failureReason = input.reason || "Rider unavailable";
+    order.deliveryPersonId = undefined;
+    order.deliveryPersonName = undefined;
+    order.statusHistory.push({
+      status: "rejected",
+      note: order.failureReason,
+      updatedBy: user.name,
+      timestamp: now,
+    });
+  } else if (input.action === "advance") {
+    const next = input.nextStatus || "out_for_delivery";
+    order.status = next;
+    order.statusHistory.push({
+      status: next,
+      note: `Status updated to ${next.replace(/_/g, " ")}`,
+      updatedBy: user.name,
+      timestamp: now,
+    });
+  } else if (input.action === "deliver") {
+    if (!input.otp || input.otp.trim() !== order.deliveryOtp) {
+      throw new HttpError(400, "Invalid 4-digit customer delivery OTP");
+    }
+    order.otpVerified = true;
+    order.status = "delivered";
+    order.paymentCollected = true;
+    if (order.paymentMethod !== "prepaid_online") {
+      order.collectedMethod =
+        input.collectedMethod || (order.paymentMethod === "upi_on_delivery" ? "upi" : "cash");
+    }
+    order.statusHistory.push({
+      status: "delivered",
+      note: `Delivered with OTP verification (${order.paymentCollected ? "Payment verified" : ""})`,
+      updatedBy: user.name,
+      timestamp: now,
+    });
+  } else if (input.action === "fail") {
+    order.status = "failed";
+    order.failureReason = input.reason || "Customer unreachable";
+    order.statusHistory.push({
+      status: "failed",
+      note: order.failureReason,
+      updatedBy: user.name,
+      timestamp: now,
+    });
+  }
+
+  order.updatedAt = now;
+  appendAudit(state, {
+    businessId: user.businessId,
+    storeId: order.storeId,
+    user,
+    action: `DELIVERY_${input.action.toUpperCase()}`,
+    entity: "delivery_order",
+    entityId: order.id,
+    details: `${order.orderNumber} -> ${order.status}`,
+  });
+
+  return order;
 }

@@ -10,10 +10,46 @@ const FIRESTORE_DOC = "kiranapro_state/primary";
 let writeQueue: Promise<void> = Promise.resolve();
 let memoryFallbackState: DatabaseState | null = null;
 
+function ensureStateMigrated(state: DatabaseState): DatabaseState {
+  const seed = createSeedDatabaseState();
+
+  if (!Array.isArray(state.deliveryOrders)) {
+    state.deliveryOrders = seed.deliveryOrders;
+  } else {
+    for (const ord of state.deliveryOrders) {
+      if (!ord.deliveryZipcode) {
+        ord.deliveryZipcode = "560038";
+      }
+    }
+  }
+
+  for (const store of state.stores) {
+    if (typeof store.restrictDeliveryToZipcodes !== "boolean") {
+      store.restrictDeliveryToZipcodes = true;
+    }
+    if (!Array.isArray(store.serviceableZipcodes)) {
+      const seedMatch = seed.stores.find((s) => s.id === store.id);
+      store.serviceableZipcodes = seedMatch?.serviceableZipcodes ?? [];
+    }
+  }
+
+  for (const seedUser of seed.users) {
+    const exists = state.users.some(
+      (u) => u.id === seedUser.id || u.email.toLowerCase() === seedUser.email.toLowerCase()
+    );
+    if (!exists) {
+      state.users.push(seedUser);
+    }
+  }
+
+  return state;
+}
+
 async function readLocalState(): Promise<DatabaseState> {
   try {
     const raw = await fs.readFile(DATA_FILE, "utf8");
-    return JSON.parse(raw) as DatabaseState;
+    const parsed = JSON.parse(raw) as DatabaseState;
+    return ensureStateMigrated(parsed);
   } catch {
     const seeded = createSeedDatabaseState();
     await writeLocalState(seeded);
@@ -37,14 +73,14 @@ export async function getDatabaseState(): Promise<DatabaseState> {
   if (admin) {
     const snap = await admin.db.doc(FIRESTORE_DOC).get();
     if (snap.exists) {
-      return snap.data() as DatabaseState;
+      return ensureStateMigrated(snap.data() as DatabaseState);
     }
     const seeded = createSeedDatabaseState();
     await admin.db.doc(FIRESTORE_DOC).set(seeded);
     return seeded;
   }
 
-  if (memoryFallbackState) return structuredClone(memoryFallbackState);
+  if (memoryFallbackState) return ensureStateMigrated(structuredClone(memoryFallbackState));
   return readLocalState();
 }
 
@@ -57,7 +93,7 @@ export async function mutateDatabaseState<T>(
     return admin.db.runTransaction(async (tx) => {
       const snap = await tx.get(docRef);
       const state: DatabaseState = snap.exists
-        ? (snap.data() as DatabaseState)
+        ? ensureStateMigrated(snap.data() as DatabaseState)
         : createSeedDatabaseState();
       const result = await mutator(state);
       tx.set(docRef, state);
@@ -68,7 +104,7 @@ export async function mutateDatabaseState<T>(
   let result!: T;
   const run = writeQueue.then(async () => {
     const state = memoryFallbackState
-      ? structuredClone(memoryFallbackState)
+      ? ensureStateMigrated(structuredClone(memoryFallbackState))
       : await readLocalState();
     result = await mutator(state);
     await writeLocalState(state);

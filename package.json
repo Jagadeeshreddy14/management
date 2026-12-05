@@ -8,14 +8,16 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "vitest run",
+    "test": "node --test scripts/run-tests.cjs",
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@types/leaflet": "^1.9.23",
     "clsx": "^2.1.1",
     "firebase": "^11.6.0",
     "firebase-admin": "^13.2.0",
     "idb": "^8.0.2",
+    "leaflet": "^1.9.4",
     "lucide-react": "^0.487.0",
     "next": "^15.3.0",
     "react": "^19.1.0",

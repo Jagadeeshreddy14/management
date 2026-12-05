@@ -19,9 +19,17 @@ import {
   Menu,
   X,
   Download,
+  Truck,
+  ShoppingBag,
 } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
-import { getRoleLabel, hasPermission, type Permission } from "@/lib/rbac";
+import {
+  canAccessRoute,
+  getDefaultRouteForRole,
+  getRoleLabel,
+  hasPermission,
+  type Permission,
+} from "@/lib/rbac";
 
 interface NavItem {
   href: string;
@@ -36,6 +44,8 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/pos/returns", label: "Returns", icon: RotateCcw, permission: "pos:return" },
   { href: "/products", label: "Products", icon: Package, permission: "products:view" },
   { href: "/inventory", label: "Inventory", icon: Boxes, permission: "inventory:view" },
+  { href: "/delivery", label: "Delivery", icon: Truck, permission: "delivery:view" },
+  { href: "/shop", label: "Online Shop", icon: ShoppingBag, permission: "storefront:view" },
   { href: "/staff", label: "Staff", icon: Users, permission: "staff:view" },
   { href: "/settings", label: "Settings", icon: Settings, permission: "settings:view" },
 ];
@@ -98,8 +108,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!loading && !user && !isAuthPage) {
       router.replace("/login");
+      return;
     }
-  }, [loading, user, isAuthPage, router]);
+    if (!loading && user && !isAuthPage && !canAccessRoute(user.role, pathname)) {
+      router.replace(getDefaultRouteForRole(user.role));
+    }
+  }, [loading, user, isAuthPage, pathname, router]);
 
   if (isAuthPage) {
     return <>{children}</>;

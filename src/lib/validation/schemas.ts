@@ -33,8 +33,13 @@ export const paymentMethodSchema = z.enum([
 ]);
 
 export const loginSchema = z.object({
-  email: z.string().email("Valid email required"),
+  identifier: z.string().min(3, "Email or 10-digit mobile number is required").optional(),
+  email: z.string().min(3).optional(),
   password: z.string().min(6, "Password must be at least 6 characters"),
+  expectedRole: userRoleSchema.optional(),
+}).refine((val) => Boolean(val.identifier || val.email), {
+  message: "Email or mobile number is required",
+  path: ["identifier"],
 });
 
 export const registerSchema = z.object({
@@ -44,6 +49,7 @@ export const registerSchema = z.object({
   password: z.string().min(6),
   role: userRoleSchema.default("cashier"),
   businessName: z.string().min(2).max(120).optional(),
+  vehicleNumber: z.string().max(30).optional(),
   storeId: z.string().optional(),
 });
 

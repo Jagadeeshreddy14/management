@@ -5,17 +5,19 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Store, UserPlus } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
+import { getDefaultRouteForRole } from "@/lib/rbac";
 import type { UserRole } from "@/types/domain";
 
 export default function RegisterPage() {
   const router = useRouter();
   const refreshSession = useAppStore((s) => s.refreshSession);
-  const [role, setRole] = useState<UserRole>("shop_owner");
+  const [role, setRole] = useState<UserRole>("customer");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [businessName, setBusinessName] = useState("");
+  const [vehicleNumber, setVehicleNumber] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -36,6 +38,7 @@ export default function RegisterPage() {
           password,
           role,
           businessName: role === "shop_owner" ? businessName : undefined,
+          vehicleNumber: role === "delivery_person" ? vehicleNumber : undefined,
         }),
       });
       const data = await res.json();
@@ -46,13 +49,15 @@ export default function RegisterPage() {
 
       if (data.user?.status === "pending_approval") {
         setNotice(
-          "Staff account created! A shop owner must approve your account in Staff Management before you can sign in."
+          `Your ${
+            role === "delivery_person" ? "Delivery Person" : "Staff"
+          } account is created and awaiting shop owner approval in Staff Management.`
         );
         return;
       }
 
       await refreshSession();
-      router.replace("/");
+      router.replace(getDefaultRouteForRole(data.user.role));
     } catch {
       setError("Network error during registration");
     } finally {
@@ -69,7 +74,7 @@ export default function RegisterPage() {
           </div>
           <h1 className="mt-3 text-2xl font-bold text-slate-900">Create KiranaPro Account</h1>
           <p className="mt-1 text-sm text-slate-600">
-            Register a new store owner workspace or request staff access
+            Register as Customer, Delivery Partner, Store Staff, or Shop Owner
           </p>
         </div>
 
@@ -97,18 +102,19 @@ export default function RegisterPage() {
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Account Type
+                  Account Role
                 </label>
                 <select
                   value={role}
                   onChange={(e) => setRole(e.target.value as UserRole)}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-teal-600"
                 >
-                  <option value="shop_owner">Shop Owner (New Business)</option>
-                  <option value="store_manager">Store Manager (Requires Owner Approval)</option>
+                  <option value="customer">Customer (Instant Online Shopping)</option>
+                  <option value="delivery_person">Delivery Person (Requires Owner Approval)</option>
                   <option value="cashier">Cashier (Requires Owner Approval)</option>
                   <option value="inventory_staff">Inventory Staff (Requires Owner Approval)</option>
-                  <option value="delivery_person">Delivery Person (Requires Owner Approval)</option>
+                  <option value="store_manager">Store Manager (Requires Owner Approval)</option>
+                  <option value="shop_owner">Shop Owner (New Business)</option>
                 </select>
               </div>
 
@@ -124,6 +130,22 @@ export default function RegisterPage() {
                     onChange={(e) => setBusinessName(e.target.value)}
                     placeholder="e.g. Ganesh Supermart"
                     className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none focus:border-teal-600"
+                  />
+                </div>
+              )}
+
+              {role === "delivery_person" && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Vehicle Number
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={vehicleNumber}
+                    onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
+                    placeholder="e.g. KA-03-EQ-4821"
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm uppercase outline-none focus:border-teal-600"
                   />
                 </div>
               )}

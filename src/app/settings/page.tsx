@@ -9,10 +9,12 @@ import {
   AlertTriangle,
   Download,
   Tag,
+  MapPin,
+  Trash2,
 } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
 import { hasPermission } from "@/lib/rbac";
-import { formatINR } from "@/lib/money";
+import { formatINR, rupeesToPaise } from "@/lib/money";
 import {
   getQueuedOfflineSales,
   removeQueuedOfflineSale,
@@ -40,6 +42,10 @@ export default function SettingsPage() {
   const [newBranchAddr, setNewBranchAddr] = useState("");
   const [newBranchPhone, setNewBranchPhone] = useState("");
   const [newCatName, setNewCatName] = useState("");
+  const [zipStoreId, setZipStoreId] = useState("");
+  const [zipCodeInput, setZipCodeInput] = useState("");
+  const [zipAreaInput, setZipAreaInput] = useState("");
+  const [zipChargeInput, setZipChargeInput] = useState("25");
   const [message, setMessage] = useState("");
 
   const canManage = user ? hasPermission(user.role, "settings:manage") : false;
@@ -54,7 +60,9 @@ export default function SettingsPage() {
     if (setRes.ok) {
       const data = await setRes.json();
       setBusiness(data.business);
-      setBranches(data.branches ?? []);
+      const list: StoreBranch[] = data.branches ?? [];
+      setBranches(list);
+      if (!zipStoreId && list[0]) setZipStoreId(list[0].id);
       setCategories(data.categories ?? []);
     }
     if (salesRes.ok) {
@@ -143,6 +151,35 @@ export default function SettingsPage() {
       setNewCatName("");
       await loadSettings();
     }
+  };
+
+  const selectedZipBranch =
+    branches.find((b) => b.id === zipStoreId) ?? branches[0] ?? null;
+
+  const handleZipcodeMutation = async (payload: {
+    action: "add" | "remove" | "toggle_active" | "set_restriction";
+    code?: string;
+    areaName?: string;
+    deliveryChargePaise?: number;
+    restrictDeliveryToZipcodes?: boolean;
+  }) => {
+    if (!selectedZipBranch) return;
+    setMessage("");
+    const res = await fetch("/api/branches/zipcodes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        storeId: selectedZipBranch.id,
+        ...payload,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setMessage(data.error || "Failed to update delivery zipcodes");
+      return;
+    }
+    setMessage(`Updated delivery zipcodes for ${selectedZipBranch.name}.`);
+    await Promise.all([loadSettings(), refreshSession()]);
   };
 
   const handleResolveConflict = async (saleId: string) => {
@@ -549,6 +586,154 @@ export default function SettingsPage() {
                   <Plus className="h-3.5 w-3.5" /> Create Branch
                 </button>
               </form>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 text-xs shadow-xs">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <MapPin className="h-4 w-4 text-teal-700" />
+                <h2 className="text-sm font-bold text-slate-900">
+                  Available Delivery Zipcodes
+                </h2>
+              </div>
+              {branches.length > 0 && (
+                <select
+                  value={selectedZipBranch?.id || ""}
+                  onChange={(e) => setZipStoreId(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold"
+                >
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.code})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {selectedZipBranch && (
+              <div className="space-y-3">
+                <label className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-medium text-slate-700">
+                  <span>Only deliver to available zipcodes listed below</span>
+                  <input
+                    type="checkbox"
+                    disabled={!canManage}
+                    checked={selectedZipBranch.restrictDeliveryToZipcodes ?? true}
+                    onChange={(e) =>
+                      handleZipcodeMutation({
+                        action: "set_restriction",
+                        restrictDeliveryToZipcodes: e.target.checked,
+                      })
+                    }
+                  />
+                </label>
+
+                <div className="space-y-1.5">
+                  {(selectedZipBranch.serviceableZipcodes ?? []).length === 0 ? (
+                    <p className="text-slate-400">
+                      No delivery zipcodes configured for this branch yet.
+                    </p>
+                  ) : (
+                    (selectedZipBranch.serviceableZipcodes ?? []).map((z) => (
+                      <div
+                        key={z.code}
+                        className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2"
+                      >
+                        <div>
+                          <span className="font-mono font-bold text-slate-900">
+                            {z.code}
+                          </span>{" "}
+                          <span className="text-slate-600">· {z.areaName}</span>
+                          <div className="text-[11px] text-slate-500">
+                            Charge: {formatINR(z.deliveryChargePaise ?? 2500)} (Free ≥ ₹500)
+                          </div>
+                        </div>
+                        {canManage && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleZipcodeMutation({
+                                  action: "toggle_active",
+                                  code: z.code,
+                                })
+                              }
+                              className={`rounded-lg px-2 py-1 text-[10px] font-bold uppercase ${
+                                z.isActive
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-slate-200 text-slate-600"
+                              }`}
+                            >
+                              {z.isActive ? "Active" : "Paused"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleZipcodeMutation({
+                                  action: "remove",
+                                  code: z.code,
+                                })
+                              }
+                              className="rounded-lg p-1 text-rose-600 hover:bg-rose-50"
+                              title="Remove zipcode"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {canManage && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      await handleZipcodeMutation({
+                        action: "add",
+                        code: zipCodeInput,
+                        areaName: zipAreaInput,
+                        deliveryChargePaise: rupeesToPaise(Number(zipChargeInput) || 0),
+                      });
+                      setZipCodeInput("");
+                      setZipAreaInput("");
+                    }}
+                    className="grid grid-cols-12 gap-2 border-t border-slate-100 pt-3"
+                  >
+                    <input
+                      required
+                      maxLength={6}
+                      placeholder="Zipcode (560038)"
+                      value={zipCodeInput}
+                      onChange={(e) => setZipCodeInput(e.target.value)}
+                      className="col-span-4 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
+                    />
+                    <input
+                      required
+                      placeholder="Area Name"
+                      value={zipAreaInput}
+                      onChange={(e) => setZipAreaInput(e.target.value)}
+                      className="col-span-5 rounded-lg border border-slate-300 px-2.5 py-1.5"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="₹ Fee"
+                      value={zipChargeInput}
+                      onChange={(e) => setZipChargeInput(e.target.value)}
+                      className="col-span-3 rounded-lg border border-slate-300 px-2 py-1.5"
+                    />
+                    <button
+                      type="submit"
+                      className="col-span-12 rounded-xl bg-teal-700 py-2 font-bold text-white hover:bg-teal-800"
+                    >
+                      + Add Available Delivery Zipcode
+                    </button>
+                  </form>
+                )}
+              </div>
             )}
           </div>
 

@@ -40,6 +40,8 @@ export async function POST(req: NextRequest) {
         isPrimary: false,
         isActive: true,
         onlineOrderingEnabled: parsed.onlineOrderingEnabled,
+        restrictDeliveryToZipcodes: true,
+        serviceableZipcodes: [],
         createdAt: now,
         updatedAt: now,
       };

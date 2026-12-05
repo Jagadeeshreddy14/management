@@ -3,6 +3,7 @@ import type {
   Business,
   Category,
   CustomerSummary,
+  DeliveryOrder,
   Product,
   ReturnRecord,
   SaleRecord,
@@ -26,6 +27,7 @@ export interface DatabaseState {
   sales: SaleRecord[];
   returns: ReturnRecord[];
   customers: CustomerSummary[];
+  deliveryOrders: DeliveryOrder[];
   auditLogs: AuditLog[];
 }
 
@@ -73,6 +75,12 @@ export function createSeedDatabaseState(): DatabaseState {
       isPrimary: true,
       isActive: true,
       onlineOrderingEnabled: true,
+      restrictDeliveryToZipcodes: true,
+      serviceableZipcodes: [
+        { code: "560038", areaName: "Indiranagar", deliveryChargePaise: 2000, isActive: true },
+        { code: "560008", areaName: "HAL 2nd Stage / Ulsoor", deliveryChargePaise: 2500, isActive: true },
+        { code: "560075", areaName: "New Thippasandra", deliveryChargePaise: 3000, isActive: true },
+      ],
       createdAt: daysAgo(60),
       updatedAt: iso,
     },
@@ -86,6 +94,11 @@ export function createSeedDatabaseState(): DatabaseState {
       isPrimary: false,
       isActive: true,
       onlineOrderingEnabled: true,
+      restrictDeliveryToZipcodes: true,
+      serviceableZipcodes: [
+        { code: "560034", areaName: "Koramangala", deliveryChargePaise: 2000, isActive: true },
+        { code: "560095", areaName: "Koramangala 5th-8th Block", deliveryChargePaise: 2500, isActive: true },
+      ],
       createdAt: daysAgo(30),
       updatedAt: iso,
     },
@@ -170,6 +183,37 @@ export function createSeedDatabaseState(): DatabaseState {
       status: "pending_approval",
       passwordHash: defaultPassHash,
       createdAt: daysAgo(1),
+      updatedAt: iso,
+    },
+    {
+      id: "usr_delivery_1",
+      businessId,
+      storeIds: [mainStoreId, branch2Id],
+      defaultStoreId: mainStoreId,
+      name: "Vikram Singh",
+      email: "delivery@kiranapro.in",
+      phone: "9845066778",
+      role: "delivery_person",
+      status: "active",
+      vehicleNumber: "KA-03-EQ-4821",
+      passwordHash: defaultPassHash,
+      approvedBy: "usr_owner_1",
+      approvedAt: daysAgo(20),
+      createdAt: daysAgo(20),
+      updatedAt: iso,
+    },
+    {
+      id: "usr_customer_1",
+      businessId,
+      storeIds: [mainStoreId],
+      defaultStoreId: mainStoreId,
+      name: "Ramesh Kulkarni",
+      email: "customer@kiranapro.in",
+      phone: "9900112233",
+      role: "customer",
+      status: "active",
+      passwordHash: defaultPassHash,
+      createdAt: daysAgo(45),
       updatedAt: iso,
     },
   ];
@@ -711,6 +755,114 @@ export function createSeedDatabaseState(): DatabaseState {
     },
   ];
 
+  const deliveryOrders: DeliveryOrder[] = [
+    {
+      id: "ord_seed_1",
+      orderNumber: "ORD-IND-501",
+      businessId,
+      storeId: mainStoreId,
+      customerId: "usr_customer_1",
+      customerName: "Ramesh Kulkarni",
+      customerPhone: "9900112233",
+      deliveryAddress: "14, 7th Cross, HAL 2nd Stage, Indiranagar, Bengaluru 560038",
+      deliveryZipcode: "560038",
+      deliveryInstructions: "Ring bell twice, leave at gate if busy",
+      items: [
+        {
+          productId: "prod_aashirvaad_5kg",
+          productName: "Aashirvaad Shudh Chakki Atta (5 kg)",
+          unit: "packet",
+          quantity: 1,
+          unitPricePaise: 26500,
+          lineTotalPaise: 26500,
+        },
+        {
+          productId: "prod_amul_milk",
+          productName: "Amul Taaza Toned Milk (1 L)",
+          unit: "litre",
+          quantity: 2,
+          unitPricePaise: 7200,
+          lineTotalPaise: 14400,
+        },
+      ],
+      subtotalPaise: 40900,
+      deliveryChargePaise: 2000,
+      grandTotalPaise: 42900,
+      paymentMethod: "cod",
+      paymentCollected: false,
+      deliveryOtp: "4829",
+      otpVerified: false,
+      status: "assigned",
+      deliveryPersonId: "usr_delivery_1",
+      deliveryPersonName: "Vikram Singh",
+      deliveryPersonPhone: "9845066778",
+      vehicleNumber: "KA-03-EQ-4821",
+      deliveryEarningPaise: 3500,
+      statusHistory: [
+        {
+          status: "placed",
+          note: "Customer placed online order",
+          updatedBy: "Ramesh Kulkarni",
+          timestamp: daysAgo(0),
+        },
+        {
+          status: "assigned",
+          note: "Assigned to Vikram Singh",
+          updatedBy: "Rajesh Sharma",
+          timestamp: daysAgo(0),
+        },
+      ],
+      createdAt: daysAgo(0),
+      updatedAt: daysAgo(0),
+    },
+    {
+      id: "ord_seed_2",
+      orderNumber: "ORD-IND-502",
+      businessId,
+      storeId: mainStoreId,
+      customerId: "usr_customer_1",
+      customerName: "Ramesh Kulkarni",
+      customerPhone: "9900112233",
+      deliveryAddress: "14, 7th Cross, HAL 2nd Stage, Indiranagar, Bengaluru 560038",
+      deliveryZipcode: "560038",
+      items: [
+        {
+          productId: "prod_tata_tea",
+          productName: "Tata Tea Gold (500 g)",
+          unit: "packet",
+          quantity: 1,
+          unitPricePaise: 27500,
+          lineTotalPaise: 27500,
+        },
+      ],
+      subtotalPaise: 27500,
+      deliveryChargePaise: 2000,
+      grandTotalPaise: 29500,
+      paymentMethod: "prepaid_online",
+      paymentCollected: true,
+      deliveryOtp: "7314",
+      otpVerified: false,
+      status: "ready_for_pickup",
+      deliveryEarningPaise: 3500,
+      statusHistory: [
+        {
+          status: "placed",
+          note: "Online prepaid order",
+          updatedBy: "Ramesh Kulkarni",
+          timestamp: daysAgo(0),
+        },
+        {
+          status: "ready_for_pickup",
+          note: "Packed at Indiranagar Main Store",
+          updatedBy: "Priya Nair",
+          timestamp: daysAgo(0),
+        },
+      ],
+      createdAt: daysAgo(0),
+      updatedAt: daysAgo(0),
+    },
+  ];
+
   return {
     businesses: [business],
     stores,
@@ -723,6 +875,7 @@ export function createSeedDatabaseState(): DatabaseState {
     sales,
     returns: [],
     customers,
+    deliveryOrders,
     auditLogs,
   };
 }

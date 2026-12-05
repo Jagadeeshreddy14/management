@@ -3,23 +3,55 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ShieldCheck, Store, ArrowRight, KeyRound } from "lucide-react";
+import { ShieldCheck, Store, ArrowRight, KeyRound, Truck, ShoppingBag, User } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
+import { getDefaultRouteForRole } from "@/lib/rbac";
+import type { UserRole } from "@/types/domain";
 
-const DEMO_ACCOUNTS = [
-  { id: "usr_owner_1", label: "Shop Owner", name: "Rajesh Sharma", email: "owner@kiranapro.in" },
-  { id: "usr_manager_1", label: "Store Manager", name: "Priya Nair", email: "manager@kiranapro.in" },
-  { id: "usr_cashier_1", label: "Cashier (POS)", name: "Karthik Gowda", email: "cashier@kiranapro.in" },
-  { id: "usr_inv_1", label: "Inventory Staff", name: "Suresh Verma", email: "inventory@kiranapro.in" },
+const LOGIN_ROLES: Array<{ value: UserRole | "any"; label: string }> = [
+  { value: "any", label: "Auto-detect Role" },
+  { value: "shop_owner", label: "Shop Owner" },
+  { value: "store_manager", label: "Store Manager" },
+  { value: "cashier", label: "Cashier (POS)" },
+  { value: "inventory_staff", label: "Inventory Staff" },
+  { value: "delivery_person", label: "Delivery Person" },
+  { value: "customer", label: "Customer" },
+];
+
+const DEMO_ACCOUNTS: Array<{
+  id: string;
+  role: UserRole;
+  label: string;
+  name: string;
+  badge: string;
+}> = [
+  { id: "usr_owner_1", role: "shop_owner", label: "Shop Owner", name: "Rajesh Sharma", badge: "Full ERP" },
+  { id: "usr_manager_1", role: "store_manager", label: "Store Manager", name: "Priya Nair", badge: "Operations" },
+  { id: "usr_cashier_1", role: "cashier", label: "Cashier", name: "Karthik Gowda", badge: "POS" },
+  { id: "usr_inv_1", role: "inventory_staff", label: "Inventory Staff", name: "Suresh Verma", badge: "Stock" },
+  { id: "usr_delivery_1", role: "delivery_person", label: "Delivery Person", name: "Vikram Singh", badge: "Rider" },
+  { id: "usr_customer_1", role: "customer", label: "Customer", name: "Ramesh Kulkarni", badge: "Shop" },
 ];
 
 export default function LoginPage() {
   const router = useRouter();
   const refreshSession = useAppStore((s) => s.refreshSession);
-  const [email, setEmail] = useState("owner@kiranapro.in");
+  const [selectedRole, setSelectedRole] = useState<UserRole | "any">("any");
+  const [identifier, setIdentifier] = useState("owner@kiranapro.in");
   const [password, setPassword] = useState("Kirana@123");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const handleRolePresetChange = (role: UserRole | "any") => {
+    setSelectedRole(role);
+    setError("");
+    if (role === "shop_owner") setIdentifier("owner@kiranapro.in");
+    else if (role === "store_manager") setIdentifier("manager@kiranapro.in");
+    else if (role === "cashier") setIdentifier("cashier@kiranapro.in");
+    else if (role === "inventory_staff") setIdentifier("inventory@kiranapro.in");
+    else if (role === "delivery_person") setIdentifier("delivery@kiranapro.in");
+    else if (role === "customer") setIdentifier("customer@kiranapro.in");
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -29,7 +61,11 @@ export default function LoginPage() {
       const res = await fetch("/api/auth/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({
+          identifier,
+          password,
+          expectedRole: selectedRole === "any" ? undefined : selectedRole,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -37,7 +73,7 @@ export default function LoginPage() {
         return;
       }
       await refreshSession();
-      router.replace(data.user?.role === "cashier" ? "/pos" : "/");
+      router.replace(getDefaultRouteForRole(data.user.role));
     } catch {
       setError("Network error while signing in");
     } finally {
@@ -60,7 +96,7 @@ export default function LoginPage() {
         return;
       }
       await refreshSession();
-      router.replace(data.user?.role === "cashier" ? "/pos" : "/");
+      router.replace(getDefaultRouteForRole(data.user.role));
     } finally {
       setSubmitting(false);
     }
@@ -68,16 +104,16 @@ export default function LoginPage() {
 
   return (
     <div className="flex min-h-screen flex-col justify-center bg-slate-50 px-4 py-8 sm:px-6">
-      <div className="mx-auto w-full max-w-md space-y-6">
+      <div className="mx-auto w-full max-w-lg space-y-6">
         <div className="text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-700 text-xl font-bold text-white shadow-md">
             <Store className="h-6 w-6" />
           </div>
           <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">
-            Sign in to KiranaPro
+            Role-Based Sign In — KiranaPro
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Unified Kirana ERP, Barcode POS &amp; Multi-Branch Operations
+            Owner, Store Staff, Delivery Personnel &amp; Customer Portal
           </p>
         </div>
 
@@ -90,16 +126,38 @@ export default function LoginPage() {
             )}
 
             <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Login As Role
+              </label>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {LOGIN_ROLES.map((r) => (
+                  <button
+                    key={r.value}
+                    type="button"
+                    onClick={() => handleRolePresetChange(r.value)}
+                    className={`rounded-xl border px-2 py-2 text-[11px] font-semibold transition ${
+                      selectedRole === r.value
+                        ? "border-teal-700 bg-teal-700 text-white"
+                        : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Email Address
+                Email or 10-Digit Mobile Number
               </label>
               <input
-                type="email"
+                type="text"
                 required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20"
-                placeholder="owner@kiranapro.in"
+                placeholder="email@kiranapro.in or 9845011223"
               />
             </div>
 
@@ -123,16 +181,16 @@ export default function LoginPage() {
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-teal-800 disabled:opacity-60"
             >
               <KeyRound className="h-4 w-4" />
-              {submitting ? "Signing in…" : "Sign In"}
+              {submitting ? "Verifying Role & Signing In…" : "Sign In"}
             </button>
           </form>
 
           <div className="mt-5 border-t border-slate-100 pt-4">
-            <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               <ShieldCheck className="h-3.5 w-3.5 text-teal-700" />
-              Quick Role Switcher (Demo Store)
+              One-Click Demo Role Switcher (Password: Kirana@123)
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {DEMO_ACCOUNTS.map((acc) => (
                 <button
                   key={acc.id}
@@ -141,8 +199,19 @@ export default function LoginPage() {
                   onClick={() => handleDemoLogin(acc.id)}
                   className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-left transition hover:border-teal-500 hover:bg-teal-50/40"
                 >
-                  <div className="text-xs font-bold text-slate-800">{acc.label}</div>
-                  <div className="truncate text-[11px] text-slate-500">{acc.name}</div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-bold text-slate-800">{acc.label}</span>
+                    {acc.role === "delivery_person" ? (
+                      <Truck className="h-3.5 w-3.5 text-teal-700" />
+                    ) : acc.role === "customer" ? (
+                      <ShoppingBag className="h-3.5 w-3.5 text-teal-700" />
+                    ) : (
+                      <User className="h-3.5 w-3.5 text-slate-400" />
+                    )}
+                  </div>
+                  <div className="truncate text-[11px] text-slate-500">
+                    {acc.name} · {acc.badge}
+                  </div>
                 </button>
               ))}
             </div>
@@ -150,7 +219,7 @@ export default function LoginPage() {
         </div>
 
         <p className="text-center text-xs text-slate-600">
-          New store owner or staff member?{" "}
+          New store owner, staff, delivery partner, or customer?{" "}
           <Link
             href="/register"
             className="inline-flex items-center gap-1 font-semibold text-teal-700 hover:underline"

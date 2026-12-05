@@ -108,6 +108,7 @@ export function toSafeUser(user: UserAccount): SafeUser {
     phone: user.phone,
     role: user.role,
     status: user.status,
+    vehicleNumber: user.vehicleNumber,
     lastLoginAt: user.lastLoginAt,
     createdAt: user.createdAt,
   };

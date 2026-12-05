@@ -42,8 +42,9 @@ export async function POST(req: NextRequest) {
     }
 
     const parsed = loginSchema.parse(body);
+    const identifier = parsed.identifier || parsed.email || "";
     const user = await mutateDatabaseState((state) =>
-      authenticateUser(state, parsed.email, parsed.password)
+      authenticateUser(state, identifier, parsed.password, parsed.expectedRole)
     );
     await setSessionCookie(user);
     return NextResponse.json({ user });
