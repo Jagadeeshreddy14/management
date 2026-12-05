@@ -6,16 +6,23 @@ import {
   handleApiError,
   resolveStoreIdForUser,
 } from "@/lib/server/api-helpers";
+import { getProductImageUrl } from "@/lib/product-images";
 
 export async function GET(req: NextRequest) {
   try {
     const state = await getDatabaseState();
     const user = assertAuthorized(await getCurrentUserFromSession(state), "storefront:view");
-    const storeId = resolveStoreIdForUser(
-      user,
-      req.nextUrl.searchParams.get("storeId"),
-      state
+    const branches = state.stores.filter(
+      (s) => s.businessId === user.businessId && s.isActive && s.onlineOrderingEnabled
     );
+
+    const requestedStoreId = req.nextUrl.searchParams.get("storeId");
+    let storeId = branches[0]?.id || "";
+    if (requestedStoreId && branches.some((b) => b.id === requestedStoreId)) {
+      storeId = resolveStoreIdForUser(user, requestedStoreId, state);
+    } else if (!storeId) {
+      storeId = resolveStoreIdForUser(user, null, state);
+    }
 
     const invMap = new Map(
       state.inventory
@@ -35,13 +42,11 @@ export async function GET(req: NextRequest) {
         mrpPaise: p.mrpPaise,
         unit: p.unit,
         gstRatePercent: p.gstRatePercent,
+        imageUrl: getProductImageUrl(p),
         stockQuantity: invMap.get(p.id) ?? 0,
       }));
 
     const categories = state.categories.filter((c) => c.businessId === user.businessId);
-    const branches = state.stores.filter(
-      (s) => s.businessId === user.businessId && s.isActive && s.onlineOrderingEnabled
-    );
 
     return NextResponse.json({ products, categories, branches, storeId });
   } catch (err) {

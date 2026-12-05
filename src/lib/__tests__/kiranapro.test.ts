@@ -8,14 +8,22 @@ import {
   authenticateUser,
   createOnlineDeliveryOrderInState,
   createSaleInState,
+  createStoreBranchInState,
   manageBranchZipcodeInState,
   processReturnInState,
   registerUserAccount,
+  toggleStoreBranchStatusInState,
   transferStockBetweenBranches,
+  updateCustomerAccountInState,
   updateDeliveryLiveLocationInState,
   updateDeliveryOrderInState,
+  updateStoreBranchInState,
+  updateStoreDeliverySettingsInState,
 } from "@/lib/server/store-engine";
 import { canAccessRoute, getDefaultRouteForRole } from "@/lib/rbac";
+import { deliveryOrderToInvoiceSale } from "@/lib/invoice";
+import { sendInvoiceEmail } from "@/lib/server/email";
+import { getCategoryImageUrl, getProductImageUrl } from "@/lib/product-images";
 
 describe("KiranaPro GST & Precision Money Calculations", () => {
   it("computes tax-inclusive CGST/SGST accurately in integer paise", () => {
@@ -364,6 +372,308 @@ describe("KiranaPro RBAC & Account Security", () => {
           longitude: 77.62,
         }),
       /Tracking is stopped/
+    );
+
+    // Customer coupons (FRESH10), saved addresses, wishlist, and subscription lifecycle
+    const couponOrder = createOnlineDeliveryOrderInState(state, customer, {
+      storeId: "store_indiranagar",
+      deliveryAddress: "14, 7th Cross, Indiranagar",
+      deliveryZipcode: "560038",
+      couponCode: "FRESH10",
+      paymentMethod: "cod",
+      items: [{ productId: "prod_aashirvaad_5kg", quantity: 1 }], // ₹265 -> 10% = ₹26.50 off -> ₹238.50 + ₹20 delivery
+    });
+    assert.equal(couponOrder.couponCode, "FRESH10");
+    assert.equal(couponOrder.discountPaise, 2650);
+
+    const afterAddr = updateCustomerAccountInState(state, customer, {
+      action: "add_address",
+      label: "Work",
+      address: "MG Road Office",
+      zipcode: "560008",
+    });
+    assert.ok(afterAddr.savedAddresses?.some((a) => a.zipcode === "560008"));
+
+    const afterWish = updateCustomerAccountInState(state, customer, {
+      action: "toggle_wishlist",
+      productId: "prod_tomatoes",
+    });
+    assert.ok(afterWish.wishlistProductIds?.includes("prod_tomatoes"));
+
+    const afterSub = updateCustomerAccountInState(state, customer, {
+      action: "create_subscription",
+      storeId: "store_indiranagar",
+      productId: "prod_amul_milk",
+      quantity: 2,
+      frequency: "daily",
+    });
+    const newSub = afterSub.subscriptions![0];
+    assert.equal(newSub.status, "active");
+
+    updateCustomerAccountInState(state, customer, {
+      action: "update_subscription",
+      subscriptionId: newSub.id,
+      mode: "pause",
+    });
+    assert.equal(newSub.status, "paused");
+
+    const prevDate = newSub.nextDeliveryDate;
+    updateCustomerAccountInState(state, customer, {
+      action: "update_subscription",
+      subscriptionId: newSub.id,
+      mode: "skip_next",
+    });
+    assert.notEqual(newSub.nextDeliveryDate, prevDate);
+  });
+});
+
+describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
+  it("allows owner to create stores, configure radius/distance fees, toggle status, and enforces branch rules", () => {
+    const state = createSeedDatabaseState();
+    const owner = toSafeUser(state.users.find((u) => u.id === "usr_owner_1")!);
+    const cashier = toSafeUser(state.users.find((u) => u.id === "usr_cashier_1")!);
+    const customer = toSafeUser(state.users.find((u) => u.id === "usr_customer_1")!);
+
+    // Non-owner cannot create or configure stores
+    assert.throws(
+      () =>
+        createStoreBranchInState(state, cashier, {
+          name: "Unauthorized Store",
+          code: "PT999",
+          address: "Main Road",
+          phone: "9845000000",
+        }),
+      /Only shop owner or admin/
+    );
+
+    const created = createStoreBranchInState(state, owner, {
+      name: "Pavan Traders - HSR Layout",
+      code: "PT003",
+      address: "27th Main Road, HSR Layout, Bengaluru",
+      phone: "9845088776",
+      latitude: 12.9116,
+      longitude: 77.6389,
+      operatingHours: "07:00 - 22:00",
+      managerId: "usr_manager_1",
+      deliverySettings: {
+        radiusKm: 30,
+        minOrderAmountPaise: 25000,
+        baseDeliveryFeePaise: 2500,
+        perKmFeePaise: 300,
+        freeDeliveryAbovePaise: 99900,
+      },
+    });
+    assert.equal(created.code, "PT003");
+    assert.equal(created.deliverySettings.radiusKm, 30);
+
+    // Every central product gets an isolated zero-stock row for PT003
+    const pt003InvCount = state.inventory.filter((i) => i.storeId === created.id).length;
+    assert.equal(
+      pt003InvCount,
+      state.products.filter((p) => !p.deletedAt).length
+    );
+
+    // Update store details and delivery settings
+    const updated = updateStoreBranchInState(state, owner, created.id, {
+      operatingHours: "06:00 - 23:00",
+    });
+    assert.equal(updated.operatingHours, "06:00 - 23:00");
+
+    const updatedFees = updateStoreDeliverySettingsInState(state, owner, created.id, {
+      radiusKm: 28,
+      minOrderAmountPaise: 19900,
+      baseDeliveryFeePaise: 2000,
+      perKmFeePaise: 200,
+      freeDeliveryAbovePaise: 79900,
+    });
+    assert.equal(updatedFees.deliverySettings.radiusKm, 28);
+
+    // Pausing orders blocks storefront checkout for that store
+    toggleStoreBranchStatusInState(state, owner, "store_indiranagar", {
+      acceptsOrders: false,
+    });
+    assert.throws(
+      () =>
+        createOnlineDeliveryOrderInState(state, customer, {
+          storeId: "store_indiranagar",
+          deliveryAddress: "14, 7th Cross, Indiranagar",
+          deliveryZipcode: "560038",
+          paymentMethod: "cod",
+          items: [{ productId: "prod_aashirvaad_5kg", quantity: 1 }],
+        }),
+      /currently not accepting online orders/
+    );
+
+    // Re-enable and verify minOrderAmount enforcement (₹199 minimum vs ₹42 tomato)
+    toggleStoreBranchStatusInState(state, owner, "store_indiranagar", {
+      acceptsOrders: true,
+    });
+    assert.throws(
+      () =>
+        createOnlineDeliveryOrderInState(state, customer, {
+          storeId: "store_indiranagar",
+          deliveryAddress: "14, 7th Cross, Indiranagar",
+          deliveryZipcode: "560038",
+          paymentMethod: "cod",
+          items: [{ productId: "prod_tomatoes", quantity: 1 }],
+        }),
+      /Minimum order amount/
+    );
+  });
+
+  it("converts delivery order to GST invoice and renders local_preview email", async () => {
+    const state = createSeedDatabaseState();
+    const customerRaw = state.users.find((u) => u.role === "customer");
+    assert.ok(customerRaw);
+    const customer = toSafeUser(customerRaw);
+    const business = state.businesses[0];
+    const branch = state.stores.find((s) => s.id === "store_indiranagar");
+    assert.ok(business && branch);
+
+    const order = createOnlineDeliveryOrderInState(state, customer, {
+      storeId: branch.id,
+      deliveryAddress: "14, 7th Cross, Indiranagar",
+      deliveryZipcode: "560038",
+      couponCode: "PAVAN50",
+      paymentMethod: "upi_on_delivery",
+      items: [
+        { productId: "prod_aashirvaad_5kg", quantity: 1 },
+        { productId: "prod_tata_tea", quantity: 1 },
+      ],
+    });
+
+    const invoiceSale = deliveryOrderToInvoiceSale(
+      order,
+      business,
+      state.products,
+      branch
+    );
+    assert.equal(invoiceSale.invoiceNumber, order.orderNumber);
+    assert.equal(invoiceSale.grandTotalPaise, order.grandTotalPaise);
+    assert.equal(invoiceSale.billDiscountPaise, order.discountPaise ?? 0);
+    assert.equal(invoiceSale.items.length, 2);
+    assert.ok(invoiceSale.items.every((it) => it.hsnCode.length > 0));
+    assert.ok(invoiceSale.taxableTotalPaise > 0);
+
+    const prevResend = process.env.RESEND_API_KEY;
+    const prevBrevo = process.env.BREVO_API_KEY;
+    delete process.env.RESEND_API_KEY;
+    delete process.env.BREVO_API_KEY;
+
+    try {
+      const result = await sendInvoiceEmail({
+        toEmail: customer.email || "ramesh.k@gmail.com",
+        sale: invoiceSale,
+        business,
+        branch,
+      });
+      assert.equal(result.sent, true);
+      assert.equal(result.provider, "local_preview");
+      assert.ok(result.html.includes(business.name));
+      assert.ok(result.html.includes(invoiceSale.invoiceNumber));
+      assert.ok(result.html.includes("Aashirvaad"));
+      if (business.gstin) {
+        assert.ok(result.html.includes(business.gstin));
+      }
+    } finally {
+      if (prevResend !== undefined) process.env.RESEND_API_KEY = prevResend;
+      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
+    }
+  });
+
+  it("retries Resend with onboarding@resend.dev on 403 domain error and prefers Brevo for Gmail EMAIL_FROM", async () => {
+    const state = createSeedDatabaseState();
+    const customerRaw = state.users.find((u) => u.role === "customer");
+    assert.ok(customerRaw);
+    const customer = toSafeUser(customerRaw);
+    const business = state.businesses[0];
+    const branch = state.stores.find((s) => s.id === "store_indiranagar");
+    assert.ok(business && branch);
+
+    const order = createOnlineDeliveryOrderInState(state, customer, {
+      storeId: branch.id,
+      deliveryAddress: "14, 7th Cross, Indiranagar",
+      deliveryZipcode: "560038",
+      paymentMethod: "cod",
+      items: [{ productId: "prod_aashirvaad_5kg", quantity: 1 }],
+    });
+    const invoiceSale = deliveryOrderToInvoiceSale(order, business, state.products, branch);
+
+    const prevResend = process.env.RESEND_API_KEY;
+    const prevBrevo = process.env.BREVO_API_KEY;
+    const prevFrom = process.env.EMAIL_FROM;
+    const originalFetch = globalThis.fetch;
+
+    try {
+      // Case 1: Unverified custom domain on Resend retries with onboarding@resend.dev
+      process.env.RESEND_API_KEY = "re_test_key";
+      delete process.env.BREVO_API_KEY;
+      process.env.EMAIL_FROM = "Pavan Traders <billing@pavantraders.in>";
+
+      const resendFroms: string[] = [];
+      globalThis.fetch = (async (_url, init) => {
+        const parsed = JSON.parse(String(init?.body || "{}"));
+        resendFroms.push(parsed.from);
+        if (parsed.from.includes("pavantraders.in")) {
+          return new Response(
+            JSON.stringify({ message: "The pavantraders.in domain is not verified." }),
+            { status: 403 }
+          );
+        }
+        return new Response(JSON.stringify({ id: "msg_1" }), { status: 200 });
+      }) as typeof fetch;
+
+      const r1 = await sendInvoiceEmail({
+        toEmail: "customer@example.com",
+        sale: invoiceSale,
+        business,
+        branch,
+      });
+      assert.equal(r1.provider, "resend");
+      assert.equal(resendFroms.length, 2);
+      assert.ok(resendFroms[1].includes("onboarding@resend.dev"));
+
+      // Case 2: Gmail EMAIL_FROM + both keys configured -> uses Brevo first
+      process.env.BREVO_API_KEY = "xkeysib-test";
+      process.env.EMAIL_FROM = '"owner@gmail.com"';
+      const calledUrls: string[] = [];
+      globalThis.fetch = (async (url) => {
+        calledUrls.push(String(url));
+        return new Response(JSON.stringify({ messageId: "brevo_1" }), { status: 201 });
+      }) as typeof fetch;
+
+      const r2 = await sendInvoiceEmail({
+        toEmail: "customer@example.com",
+        sale: invoiceSale,
+        business,
+        branch,
+      });
+      assert.equal(r2.provider, "brevo");
+      assert.equal(calledUrls[0], "https://api.brevo.com/v3/smtp/email");
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (prevResend !== undefined) process.env.RESEND_API_KEY = prevResend;
+      else delete process.env.RESEND_API_KEY;
+      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
+      else delete process.env.BREVO_API_KEY;
+      if (prevFrom !== undefined) process.env.EMAIL_FROM = prevFrom;
+      else delete process.env.EMAIL_FROM;
+    }
+  });
+
+  it("maps every seeded product and category to local studio product images", () => {
+    const state = createSeedDatabaseState();
+    for (const product of state.products) {
+      const imgUrl = getProductImageUrl(product);
+      assert.ok(
+        imgUrl.startsWith("/images/products/") && imgUrl.endsWith(".jpg"),
+        `Expected studio image for ${product.id}, got ${imgUrl}`
+      );
+    }
+    assert.equal(getCategoryImageUrl("Fruits & Vegetables"), "/images/products/bananas.jpg");
+    assert.equal(
+      getProductImageUrl({ name: "Custom Masala Noodles Pack", categoryName: "Snacks" }),
+      "/images/products/noodles.jpg"
     );
   });
 });

@@ -16,13 +16,15 @@ import {
 import { useAppStore } from "@/lib/client/session-store";
 import { formatINR } from "@/lib/money";
 import { hasPermission } from "@/lib/rbac";
-import type { DeliveryOrder, SafeUser } from "@/types/domain";
+import type { DeliveryOrder, SafeUser, StoreBranch } from "@/types/domain";
 import { LiveDeliveryMapModal } from "@/components/LiveDeliveryMapModal";
+import { RiderNavigationMap } from "@/components/RiderNavigationMap";
 
 export default function DeliveryPortalPage() {
   const { user } = useAppStore();
   const [orders, setOrders] = useState<DeliveryOrder[]>([]);
   const [riders, setRiders] = useState<SafeUser[]>([]);
+  const [stores, setStores] = useState<StoreBranch[]>([]);
   const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
   const [assignRiderByOrder, setAssignRiderByOrder] = useState<Record<string, string>>({});
   const [sharingOrderId, setSharingOrderId] = useState<string | null>(null);
@@ -39,6 +41,7 @@ export default function DeliveryPortalPage() {
       const data = await res.json();
       setOrders(data.orders ?? []);
       setRiders(data.riders ?? []);
+      if (data.stores) setStores(data.stores);
     }
   };
 
@@ -123,6 +126,9 @@ export default function DeliveryPortalPage() {
       sharingOrderId === payload.orderId
     ) {
       stopLiveSharing();
+    }
+    if (payload.action === "accept" && isRider) {
+      startLiveSharing(payload.orderId);
     }
     setMessage(
       `Order ${data.order.orderNumber} updated to "${data.order.status.replace(/_/g, " ")}".`
@@ -474,6 +480,16 @@ export default function DeliveryPortalPage() {
                       )}
                   </div>
                 </div>
+                {/* Turn-by-turn Route Directions Map shown automatically after Rider Accepts */}
+                {isRider &&
+                  (ord.status === "picked_up" || ord.status === "out_for_delivery") && (
+                    <div className="mt-4">
+                      <RiderNavigationMap
+                        order={ord}
+                        store={stores.find((s) => s.id === ord.storeId)}
+                      />
+                    </div>
+                  )}
               </div>
             );
           })

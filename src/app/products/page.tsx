@@ -12,6 +12,7 @@ import {
   Printer,
   X,
   FileSpreadsheet,
+  Boxes,
 } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
 import { formatINR, rupeesToPaise } from "@/lib/money";
@@ -23,11 +24,12 @@ import {
 import { hasPermission } from "@/lib/rbac";
 import type { Category, Product, ProductUnit } from "@/types/domain";
 import { BarcodeSvg } from "@/components/BarcodeSvg";
+import { getProductImageUrl, PRODUCT_IMAGE_PRESETS } from "@/lib/product-images";
 
 type ProductWithStock = Product & { stockQuantity: number };
 
 export default function ProductsPage() {
-  const { user, activeStoreId } = useAppStore();
+  const { user, activeStoreId, branches } = useAppStore();
   const [products, setProducts] = useState<ProductWithStock[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [search, setSearch] = useState("");
@@ -37,6 +39,22 @@ export default function ProductsPage() {
   const [editing, setEditing] = useState<ProductWithStock | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [barcodeProduct, setBarcodeProduct] = useState<ProductWithStock | null>(null);
+
+  // Quick Add Stock modal state
+  const [stockTarget, setStockTarget] = useState<ProductWithStock | null>(null);
+  const [stockQty, setStockQty] = useState(20);
+  const [stockType, setStockType] = useState<"purchase" | "opening" | "adjustment_in">(
+    "purchase"
+  );
+  const [stockBatchNo, setStockBatchNo] = useState("");
+  const [stockExpiry, setStockExpiry] = useState("");
+  const [stockReason, setStockReason] = useState("Initial / restock branch inventory");
+  const [savingStock, setSavingStock] = useState(false);
+
+  // Bulk Add Stock modal state
+  const [showBulkStock, setShowBulkStock] = useState(false);
+  const [bulkQuantities, setBulkQuantities] = useState<Record<string, string>>({});
+  const [bulkReason, setBulkReason] = useState("Branch opening stock");
 
   // Form state
   const [name, setName] = useState("");
@@ -52,6 +70,7 @@ export default function ProductsPage() {
   const [hsnCode, setHsnCode] = useState("2106");
   const [unit, setUnit] = useState<ProductUnit>("packet");
   const [minStock, setMinStock] = useState(10);
+  const [imageUrl, setImageUrl] = useState("");
   const [openingStock, setOpeningStock] = useState(0);
   const [trackBatches, setTrackBatches] = useState(false);
   const [discountPercent, setDiscountPercent] = useState(0);
@@ -71,6 +90,8 @@ export default function ProductsPage() {
   >([]);
 
   const canWrite = user ? hasPermission(user.role, "products:write") : false;
+  const canAdjustStock = user ? hasPermission(user.role, "inventory:adjust") : false;
+  const activeBranch = branches.find((b) => b.id === activeStoreId);
 
   const loadProducts = async () => {
     if (!activeStoreId) return;
@@ -107,6 +128,7 @@ export default function ProductsPage() {
     setHsnCode("2106");
     setUnit("packet");
     setMinStock(10);
+    setImageUrl("");
     setOpeningStock(20);
     setTrackBatches(false);
     setDiscountPercent(0);
@@ -130,6 +152,7 @@ export default function ProductsPage() {
     setHsnCode(p.hsnCode);
     setUnit(p.unit);
     setMinStock(p.minStock);
+    setImageUrl(p.imageUrl || "");
     setOpeningStock(0);
     setTrackBatches(p.trackBatches);
     setDiscountPercent(p.discountPercent);
@@ -167,6 +190,7 @@ export default function ProductsPage() {
       hsnCode,
       unit,
       minStock: Number(minStock),
+      imageUrl: imageUrl.trim() || undefined,
       isActive,
       trackBatches,
       discountPercent: Number(discountPercent),
@@ -242,6 +266,97 @@ export default function ProductsPage() {
     }
   };
 
+  const handleQuickAddStock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!stockTarget || !activeStoreId) return;
+    setSavingStock(true);
+    setMessage("");
+    try {
+      const res = await fetch("/api/inventory/adjust", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          storeId: activeStoreId,
+          productId: stockTarget.id,
+          movementType: stockType,
+          quantity: Number(stockQty),
+          reason: stockReason,
+          batchNo: stockBatchNo.trim() || undefined,
+          expiryDate: stockExpiry || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setMessage(data.error || "Failed to add stock");
+        return;
+      }
+      setMessage(
+        `Added +${stockQty} ${stockTarget.unit} of "${stockTarget.name}" to ${
+          activeBranch?.name || "selected branch"
+        }.`
+      );
+      setStockTarget(null);
+      await loadProducts();
+    } finally {
+      setSavingStock(false);
+    }
+  };
+
+  const openBulkStockModal = () => {
+    const initial: Record<string, string> = {};
+    for (const p of products) {
+      initial[p.id] = p.stockQuantity <= 0 ? "20" : "";
+    }
+    setBulkQuantities(initial);
+    setShowBulkStock(true);
+  };
+
+  const handleBulkAddStock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeStoreId) return;
+    const items = Object.entries(bulkQuantities)
+      .map(([productId, val]) => ({
+        productId,
+        quantity: Number(val) || 0,
+        movementType: "opening" as const,
+      }))
+      .filter((i) => i.quantity > 0);
+
+    if (items.length === 0) {
+      setMessage("Enter a positive quantity for at least one product.");
+      return;
+    }
+
+    setSavingStock(true);
+    setMessage("");
+    try {
+      const res = await fetch("/api/inventory/adjust", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "bulk",
+          storeId: activeStoreId,
+          reason: bulkReason,
+          items,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setMessage(data.error || "Bulk stock update failed");
+        return;
+      }
+      setShowBulkStock(false);
+      setMessage(
+        `Added stock for ${data.updatedCount} product(s) in ${
+          activeBranch?.name || "branch"
+        }.`
+      );
+      await loadProducts();
+    } finally {
+      setSavingStock(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -291,6 +406,16 @@ export default function ProductsPage() {
                 <Plus className="h-4 w-4" /> Add Product
               </button>
             </>
+          )}
+
+          {canAdjustStock && (
+            <button
+              type="button"
+              onClick={openBulkStockModal}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#168447] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#126b39]"
+            >
+              <Boxes className="h-4 w-4" /> Bulk Add Stock
+            </button>
           )}
         </div>
       </div>
@@ -347,10 +472,19 @@ export default function ProductsPage() {
               {products.map((p) => (
                 <tr key={p.id} className="hover:bg-slate-50/70">
                   <td className="px-4 py-3">
-                    <div className="font-bold text-slate-900">{p.name}</div>
-                    <div className="text-[11px] text-slate-500">
-                      {p.brand} · Unit: {p.unit}
-                      {p.variants.length > 0 ? ` · ${p.variants.length} variant(s)` : ""}
+                    <div className="flex items-center gap-2.5">
+                      <img
+                        src={getProductImageUrl(p)}
+                        alt={p.name}
+                        className="h-10 w-10 shrink-0 rounded-lg border border-slate-200 bg-[#F4F7F4] object-contain p-0.5"
+                      />
+                      <div>
+                        <div className="font-bold text-slate-900">{p.name}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {p.brand} · Unit: {p.unit}
+                          {p.variants.length > 0 ? ` · ${p.variants.length} variant(s)` : ""}
+                        </div>
+                      </div>
                     </div>
                   </td>
                   <td className="px-4 py-3 font-mono text-[11px]">
@@ -389,6 +523,21 @@ export default function ProductsPage() {
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="inline-flex items-center gap-1">
+                      {canAdjustStock && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStockTarget(p);
+                            setStockQty(20);
+                            setStockBatchNo("");
+                            setStockExpiry("");
+                          }}
+                          className="rounded-lg bg-[#168447]/10 px-2 py-1 text-[11px] font-bold text-[#168447] hover:bg-[#168447] hover:text-white"
+                          title="Add stock to active branch"
+                        >
+                          + Stock
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setBarcodeProduct(p)}
@@ -434,10 +583,17 @@ export default function ProductsPage() {
             className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs"
           >
             <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="text-sm font-bold text-slate-900">{p.name}</div>
-                <div className="text-xs text-slate-500">
-                  {p.sku} · {p.barcode}
+              <div className="flex items-center gap-2.5">
+                <img
+                  src={getProductImageUrl(p)}
+                  alt={p.name}
+                  className="h-11 w-11 shrink-0 rounded-lg border border-slate-200 bg-[#F4F7F4] object-contain p-0.5"
+                />
+                <div>
+                  <div className="text-sm font-bold text-slate-900">{p.name}</div>
+                  <div className="text-xs text-slate-500">
+                    {p.sku} · {p.barcode}
+                  </div>
                 </div>
               </div>
               <span
@@ -461,6 +617,20 @@ export default function ProductsPage() {
                 <span className="ml-2 text-slate-500">GST {p.gstRatePercent}%</span>
               </div>
               <div className="flex items-center gap-1">
+                {canAdjustStock && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStockTarget(p);
+                      setStockQty(20);
+                      setStockBatchNo("");
+                      setStockExpiry("");
+                    }}
+                    className="rounded-lg bg-[#168447] px-2 py-1 text-[11px] font-bold text-white"
+                  >
+                    + Stock
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setBarcodeProduct(p)}
@@ -721,6 +891,50 @@ export default function ProductsPage() {
                 </div>
               </div>
 
+              {/* Product Image Picker & URL */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <label className="mb-1.5 block font-semibold text-slate-700">
+                  Product Image (Preset or Custom URL)
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <img
+                    src={getProductImageUrl({
+                      id: editing?.id,
+                      name,
+                      categoryName:
+                        categories.find((c) => c.id === formCatId)?.name || "",
+                      imageUrl,
+                    })}
+                    alt={name || "Product preview"}
+                    className="h-12 w-12 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                  />
+                  <select
+                    value={
+                      PRODUCT_IMAGE_PRESETS.some((pr) => pr.url === imageUrl)
+                        ? imageUrl
+                        : ""
+                    }
+                    onChange={(e) => {
+                      if (e.target.value) setImageUrl(e.target.value);
+                    }}
+                    className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium"
+                  >
+                    <option value="">Auto-match by product / category</option>
+                    {PRODUCT_IMAGE_PRESETS.map((pr) => (
+                      <option key={pr.url} value={pr.url}>
+                        {pr.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    value={imageUrl}
+                    onChange={(e) => setImageUrl(e.target.value)}
+                    placeholder="/images/products/atta.jpg or https://..."
+                    className="min-w-[180px] flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
               {/* Variants / Pack sizes */}
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                 <div className="mb-2 flex items-center justify-between">
@@ -888,7 +1102,7 @@ export default function ProductsPage() {
               ))}
             </div>
 
-            <div className="no-print flex justify-end gap-2">
+              <div className="no-print flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => window.print()}
@@ -897,6 +1111,223 @@ export default function ProductsPage() {
                 <Printer className="h-4 w-4" /> Print Labels
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Add Stock Modal */}
+      {stockTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Add Stock — {stockTarget.name}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Branch: {activeBranch?.name} ({activeBranch?.code}) · Current:{" "}
+                  <strong>
+                    {stockTarget.stockQuantity} {stockTarget.unit}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStockTarget(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleQuickAddStock} className="mt-4 space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Entry Type
+                  </label>
+                  <select
+                    value={stockType}
+                    onChange={(e) =>
+                      setStockType(e.target.value as typeof stockType)
+                    }
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold"
+                  >
+                    <option value="purchase">Purchase Received (+)</option>
+                    <option value="opening">Opening Stock (+)</option>
+                    <option value="adjustment_in">Stock Adjustment (+)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Quantity ({stockTarget.unit})
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={stockQty}
+                    onChange={(e) => setStockQty(Number(e.target.value) || 1)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Batch No (optional)
+                  </label>
+                  <input
+                    value={stockBatchNo}
+                    onChange={(e) => setStockBatchNo(e.target.value)}
+                    placeholder="BAT-01"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Expiry Date (optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={stockExpiry}
+                    onChange={(e) => setStockExpiry(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Reason / Invoice Ref
+                </label>
+                <input
+                  required
+                  value={stockReason}
+                  onChange={(e) => setStockReason(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setStockTarget(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingStock}
+                  className="rounded-xl bg-[#168447] px-5 py-2 font-bold text-white hover:bg-[#126b39] disabled:opacity-50"
+                >
+                  {savingStock ? "Adding…" : `Add +${stockQty} ${stockTarget.unit}`}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Add Stock Modal (great for newly added branches) */}
+      {showBulkStock && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3">
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Bulk Add Stock — {activeBranch?.name} ({activeBranch?.code})
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Pre-filled with +20 for all out-of-stock products. Edit quantities or leave blank to skip.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBulkStock(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleBulkAddStock}
+              className="mt-3 flex min-h-0 flex-1 flex-col gap-3 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <input
+                  required
+                  value={bulkReason}
+                  onChange={(e) => setBulkReason(e.target.value)}
+                  placeholder="Reason (e.g. Branch opening stock)"
+                  className="flex-1 rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: Record<string, string> = {};
+                    for (const p of products) next[p.id] = "25";
+                    setBulkQuantities(next);
+                  }}
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  Set All to +25
+                </button>
+              </div>
+
+              <div className="flex-1 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
+                {products.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-3 px-3 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-bold text-slate-900">{p.name}</div>
+                      <div className="text-[11px] text-slate-500">
+                        Current: {p.stockQuantity} {p.unit} · {p.sku}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-400">+</span>
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="0"
+                        value={bulkQuantities[p.id] ?? ""}
+                        onChange={(e) =>
+                          setBulkQuantities((prev) => ({
+                            ...prev,
+                            [p.id]: e.target.value,
+                          }))
+                        }
+                        className="w-20 rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-bold"
+                      />
+                      <span className="w-12 text-[11px] text-slate-500">{p.unit}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkStock(false)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingStock}
+                  className="rounded-xl bg-[#168447] px-5 py-2 font-bold text-white hover:bg-[#126b39] disabled:opacity-50"
+                >
+                  {savingStock ? "Saving Stock…" : "Save Bulk Stock"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

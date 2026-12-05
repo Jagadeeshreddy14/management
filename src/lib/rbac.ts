@@ -160,6 +160,7 @@ export function canAccessRoute(role: UserRole, pathname: string): boolean {
   if (pathname.startsWith("/products")) return hasPermission(role, "products:view");
   if (pathname.startsWith("/inventory")) return hasPermission(role, "inventory:view");
   if (pathname.startsWith("/staff")) return hasPermission(role, "staff:view");
+  if (pathname.startsWith("/stores")) return hasPermission(role, "settings:view") || hasPermission(role, "staff:view");
   if (pathname.startsWith("/settings")) return hasPermission(role, "settings:view");
   if (pathname.startsWith("/delivery")) return hasPermission(role, "delivery:view");
   if (pathname.startsWith("/shop")) return hasPermission(role, "storefront:view");

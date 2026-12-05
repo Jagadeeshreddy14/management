@@ -8,6 +8,7 @@ import {
 } from "@/lib/server/api-helpers";
 import { productInputSchema } from "@/lib/validation/schemas";
 import { upsertProductInState } from "@/lib/server/store-engine";
+import { getProductImageUrl } from "@/lib/product-images";
 
 export async function GET(req: NextRequest) {
   try {
@@ -45,6 +46,7 @@ export async function GET(req: NextRequest) {
       })
       .map((p) => ({
         ...p,
+        imageUrl: getProductImageUrl(p),
         stockQuantity: invMap.get(p.id) ?? 0,
       }));
 

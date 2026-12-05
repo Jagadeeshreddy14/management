@@ -104,7 +104,7 @@ export function LiveDeliveryMapModal({
   }, [customerAddress, customerLocation, riderLocation, riderName]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs">
+    <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs">
       <div className="flex w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
           <div className="flex items-center gap-2">

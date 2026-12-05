@@ -46,6 +46,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/inventory", label: "Inventory", icon: Boxes, permission: "inventory:view" },
   { href: "/delivery", label: "Delivery", icon: Truck, permission: "delivery:view" },
   { href: "/shop", label: "Online Shop", icon: ShoppingBag, permission: "storefront:view" },
+  { href: "/stores", label: "Stores", icon: Store, permission: "settings:view" },
   { href: "/staff", label: "Staff", icon: Users, permission: "staff:view" },
   { href: "/settings", label: "Settings", icon: Settings, permission: "settings:view" },
 ];
@@ -81,7 +82,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     refreshQueueCount();
 
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      if (process.env.NODE_ENV === "production") {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      } else {
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => regs.forEach((r) => r.unregister()))
+          .catch(() => {});
+      }
     }
 
     const handleOnline = () => {
@@ -144,6 +152,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setSyncing(false);
     }
   };
+
+  // Dedicated clean wrapper for Customer role (Pavan Traders responsive storefront renders its own mobile/desktop navigation)
+  if (user.role === "customer") {
+    return (
+      <div className="min-h-screen bg-[#F4F7F4] text-[#202820]">
+        {children}
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 lg:flex-row">

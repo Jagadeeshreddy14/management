@@ -74,12 +74,36 @@ export const businessSettingsSchema = z.object({
   upiId: z.string().max(100).optional().or(z.literal("")),
 });
 
+export const storeDeliverySettingsSchema = z.object({
+  radiusKm: z.number().min(1, "Radius must be at least 1 km").max(100, "Max 100 km"),
+  minOrderAmountPaise: z.number().int().min(0),
+  baseDeliveryFeePaise: z.number().int().min(0),
+  perKmFeePaise: z.number().int().min(0),
+  freeDeliveryAbovePaise: z.number().int().min(0),
+});
+
 export const branchSchema = z.object({
   name: z.string().min(2).max(100),
   code: z.string().min(2).max(16),
   address: z.string().min(3).max(240),
   phone: z.string().min(10).max(15),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  operatingHours: z.string().max(60).optional(),
+  managerId: z.string().optional(),
   onlineOrderingEnabled: z.boolean().default(true),
+  acceptsOrders: z.boolean().default(true),
+  deliverySettings: storeDeliverySettingsSchema.optional(),
+});
+
+export const branchUpdateSchema = z.object({
+  name: z.string().min(2).max(100).optional(),
+  address: z.string().min(3).max(240).optional(),
+  phone: z.string().min(10).max(15).optional(),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  operatingHours: z.string().max(60).optional(),
+  managerId: z.string().optional(),
 });
 
 export const productVariantSchema = z.object({

@@ -11,6 +11,9 @@ import {
   createOnlineDeliveryOrderInState,
   updateDeliveryOrderInState,
 } from "@/lib/server/store-engine";
+import { deliveryOrderToInvoiceSale } from "@/lib/invoice";
+import { sendInvoiceEmail } from "@/lib/server/email";
+import type { SaleRecord } from "@/types/domain";
 
 const placeOrderSchema = z.object({
   storeId: z.string().min(1),
@@ -23,6 +26,8 @@ const placeOrderSchema = z.object({
     })
     .optional(),
   deliveryInstructions: z.string().max(200).optional(),
+  couponCode: z.string().max(32).optional(),
+  invoiceEmail: z.string().email("Valid invoice email required").optional(),
   paymentMethod: z.enum(["cod", "upi_on_delivery", "prepaid_online"]),
   items: z
     .array(
@@ -45,7 +50,23 @@ export async function GET() {
         user.role === "customer" ? o.customerId === user.id : true
       );
 
-    return NextResponse.json({ orders });
+    const stores = state.stores.filter((s) => s.businessId === user.businessId);
+    const business = state.businesses.find((b) => b.id === user.businessId);
+
+    const invoicesByOrderId: Record<string, SaleRecord> = {};
+    if (business) {
+      for (const ord of orders) {
+        const branch = stores.find((s) => s.id === ord.storeId);
+        invoicesByOrderId[ord.id] = deliveryOrderToInvoiceSale(
+          ord,
+          business,
+          state.products,
+          branch
+        );
+      }
+    }
+
+    return NextResponse.json({ orders, stores, business, invoicesByOrderId });
   } catch (err) {
     return handleApiError(err);
   }
@@ -56,16 +77,67 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const parsed = placeOrderSchema.parse(body);
 
-    const order = await mutateDatabaseState(async (state) => {
+    const created = await mutateDatabaseState(async (state) => {
       const user = assertAuthorized(
         await getCurrentUserFromSession(state),
         "storefront:order"
       );
       const storeId = resolveStoreIdForUser(user, parsed.storeId, state);
-      return createOnlineDeliveryOrderInState(state, user, { ...parsed, storeId });
+      const order = createOnlineDeliveryOrderInState(state, user, { ...parsed, storeId });
+      const business = state.businesses.find((b) => b.id === user.businessId);
+      const branch = state.stores.find((s) => s.id === order.storeId);
+      const saleInvoice = business
+        ? deliveryOrderToInvoiceSale(order, business, state.products, branch)
+        : undefined;
+      return {
+        order,
+        business,
+        branch,
+        saleInvoice,
+        customerEmail: user.email,
+      };
     });
 
-    return NextResponse.json({ order }, { status: 201 });
+    let emailNotification:
+      | { sent: boolean; provider: string; toEmail: string; message: string }
+      | undefined;
+
+    const targetEmail = parsed.invoiceEmail?.trim() || created.customerEmail;
+
+    if (targetEmail && created.business && created.saleInvoice) {
+      try {
+        const emailResult = await sendInvoiceEmail({
+          toEmail: targetEmail,
+          sale: created.saleInvoice,
+          business: created.business,
+          branch: created.branch,
+        });
+        emailNotification = {
+          sent: emailResult.sent,
+          provider: emailResult.provider,
+          toEmail: emailResult.toEmail,
+          message: emailResult.message,
+        };
+      } catch (emailErr) {
+        const errText = emailErr instanceof Error ? emailErr.message : String(emailErr);
+        console.warn("Order invoice email dispatch failed:", errText);
+        emailNotification = {
+          sent: false,
+          provider: "error",
+          toEmail: targetEmail,
+          message: `Invoice email skipped (${targetEmail}): ${errText}`,
+        };
+      }
+    }
+
+    return NextResponse.json(
+      {
+        order: created.order,
+        invoice: created.saleInvoice,
+        emailNotification,
+      },
+      { status: 201 }
+    );
   } catch (err) {
     return handleApiError(err);
   }

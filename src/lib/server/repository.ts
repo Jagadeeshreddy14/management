@@ -20,6 +20,17 @@ function ensureStateMigrated(state: DatabaseState): DatabaseState {
       if (!ord.deliveryZipcode) {
         ord.deliveryZipcode = "560038";
       }
+      if (!ord.customerLocation) {
+        ord.customerLocation = { latitude: 12.9712, longitude: 77.6485 };
+      }
+      if (ord.id === "ord_seed_1" && !ord.liveLocation) {
+        ord.liveLocation = {
+          latitude: 12.9756,
+          longitude: 77.6438,
+          accuracyMeters: 15,
+          updatedAt: new Date().toISOString(),
+        };
+      }
     }
   }
 
@@ -31,6 +42,27 @@ function ensureStateMigrated(state: DatabaseState): DatabaseState {
       const seedMatch = seed.stores.find((s) => s.id === store.id);
       store.serviceableZipcodes = seedMatch?.serviceableZipcodes ?? [];
     }
+    if (store.latitude === undefined || store.longitude === undefined) {
+      const seedMatch = seed.stores.find((s) => s.id === store.id);
+      store.latitude = seedMatch?.latitude ?? 12.9784;
+      store.longitude = seedMatch?.longitude ?? 77.6408;
+    }
+    if (typeof store.acceptsOrders !== "boolean") {
+      store.acceptsOrders = store.onlineOrderingEnabled ?? true;
+    }
+    if (!store.operatingHours) {
+      store.operatingHours = "06:30 - 22:30";
+    }
+    if (!store.deliverySettings) {
+      const seedMatch = seed.stores.find((s) => s.id === store.id);
+      store.deliverySettings = seedMatch?.deliverySettings ?? {
+        radiusKm: 20,
+        minOrderAmountPaise: 19900,
+        baseDeliveryFeePaise: 2000,
+        perKmFeePaise: 200,
+        freeDeliveryAbovePaise: 50000,
+      };
+    }
   }
 
   for (const seedUser of seed.users) {
@@ -40,6 +72,36 @@ function ensureStateMigrated(state: DatabaseState): DatabaseState {
     if (!exists) {
       state.users.push(seedUser);
     }
+  }
+
+  for (const seedCat of seed.categories) {
+    if (!state.categories.some((c) => c.id === seedCat.id)) {
+      state.categories.push(seedCat);
+    }
+  }
+
+  for (const seedProd of seed.products) {
+    if (!state.products.some((p) => p.id === seedProd.id)) {
+      state.products.push(seedProd);
+    }
+  }
+
+  for (const seedInv of seed.inventory) {
+    if (
+      !state.inventory.some(
+        (i) => i.storeId === seedInv.storeId && i.productId === seedInv.productId
+      )
+    ) {
+      state.inventory.push(seedInv);
+    }
+  }
+
+  const ramesh = state.customers.find((c) => c.id === "cust_ramesh");
+  const seedRamesh = seed.customers.find((c) => c.id === "cust_ramesh");
+  if (ramesh && seedRamesh) {
+    if (!ramesh.savedAddresses) ramesh.savedAddresses = seedRamesh.savedAddresses;
+    if (!ramesh.wishlistProductIds) ramesh.wishlistProductIds = seedRamesh.wishlistProductIds;
+    if (!ramesh.subscriptions) ramesh.subscriptions = seedRamesh.subscriptions;
   }
 
   return state;

@@ -143,9 +143,20 @@ export function registerUserAccount(
       code: "MAIN-01",
       address: biz.address,
       phone: input.phone,
+      latitude: 12.9716,
+      longitude: 77.5946,
+      operatingHours: "06:30 - 22:30",
       isPrimary: true,
       isActive: true,
+      acceptsOrders: true,
       onlineOrderingEnabled: true,
+      deliverySettings: {
+        radiusKm: 20,
+        minOrderAmountPaise: 19900,
+        baseDeliveryFeePaise: 2000,
+        perKmFeePaise: 200,
+        freeDeliveryAbovePaise: 50000,
+      },
       restrictDeliveryToZipcodes: true,
       serviceableZipcodes: [
         {
@@ -1170,6 +1181,7 @@ export function createOnlineDeliveryOrderInState(
     deliveryZipcode: string;
     customerLocation?: { latitude: number; longitude: number };
     deliveryInstructions?: string;
+    couponCode?: string;
     paymentMethod: "cod" | "upi_on_delivery" | "prepaid_online";
     items: Array<{ productId: string; quantity: number }>;
   }
@@ -1178,8 +1190,8 @@ export function createOnlineDeliveryOrderInState(
     (s) => s.id === input.storeId && s.businessId === user.businessId && s.isActive
   );
   if (!store) throw new HttpError(404, "Store branch not found");
-  if (!store.onlineOrderingEnabled) {
-    throw new HttpError(400, "Online ordering is currently paused for this branch");
+  if (!store.acceptsOrders || !store.onlineOrderingEnabled) {
+    throw new HttpError(400, `${store.name} is currently not accepting online orders`);
   }
 
   const cleanZip = input.deliveryZipcode.trim();
@@ -1255,9 +1267,38 @@ export function createOnlineDeliveryOrderInState(
     });
   }
 
-  const baseZipCharge = activeZipMatch?.deliveryChargePaise ?? 2500;
-  const deliveryChargePaise = subtotalPaise >= 50000 ? 0 : baseZipCharge; // Free above ₹500
-  const grandTotalPaise = subtotalPaise + deliveryChargePaise;
+  const cleanCoupon = (input.couponCode || "").trim().toUpperCase();
+  let discountPaise = 0;
+  let appliedCoupon: string | undefined;
+
+  if (cleanCoupon === "PAVAN50") {
+    if (subtotalPaise < 30000) {
+      throw new HttpError(400, "Coupon PAVAN50 requires minimum order of ₹300");
+    }
+    discountPaise = 5000;
+    appliedCoupon = "PAVAN50";
+  } else if (cleanCoupon === "FRESH10") {
+    discountPaise = Math.min(10000, Math.round(subtotalPaise * 0.1));
+    appliedCoupon = "FRESH10";
+  } else if (cleanCoupon) {
+    throw new HttpError(400, `Invalid coupon code "${cleanCoupon}". Try PAVAN50 or FRESH10.`);
+  }
+
+  const netSubtotalPaise = Math.max(0, subtotalPaise - discountPaise);
+  const minOrderPaise = store.deliverySettings?.minOrderAmountPaise ?? 0;
+  if (subtotalPaise < minOrderPaise) {
+    throw new HttpError(
+      400,
+      `Minimum order amount for ${store.name} is ₹${(minOrderPaise / 100).toFixed(0)}`
+    );
+  }
+  const baseZipCharge =
+    activeZipMatch?.deliveryChargePaise ??
+    store.deliverySettings?.baseDeliveryFeePaise ??
+    2500;
+  const freeAbove = store.deliverySettings?.freeDeliveryAbovePaise ?? 50000;
+  const deliveryChargePaise = netSubtotalPaise >= freeAbove ? 0 : baseZipCharge;
+  const grandTotalPaise = netSubtotalPaise + deliveryChargePaise;
   const otp = String(crypto.randomInt(1000, 10000));
   const seq = 500 + state.deliveryOrders.length + 1;
 
@@ -1275,6 +1316,8 @@ export function createOnlineDeliveryOrderInState(
     deliveryInstructions: input.deliveryInstructions,
     items: orderItems,
     subtotalPaise,
+    discountPaise: discountPaise > 0 ? discountPaise : undefined,
+    couponCode: appliedCoupon,
     deliveryChargePaise,
     grandTotalPaise,
     paymentMethod: input.paymentMethod,
@@ -1414,6 +1457,378 @@ export function updateDeliveryLiveLocationInState(
   };
   order.updatedAt = now;
   return order;
+}
+
+export function getOrCreateCustomerProfileForUser(
+  state: DatabaseState,
+  user: SafeUser
+) {
+  let profile = state.customers.find(
+    (c) =>
+      c.businessId === user.businessId &&
+      (c.id === user.id || c.phone === user.phone || c.email === user.email)
+  );
+  if (!profile) {
+    profile = {
+      id: user.id,
+      businessId: user.businessId,
+      name: user.name,
+      phone: user.phone,
+      email: user.email,
+      creditLimitPaise: 200000,
+      outstandingUdhaarPaise: 0,
+      loyaltyPoints: 0,
+      totalPurchasesPaise: 0,
+      savedAddresses: [],
+      wishlistProductIds: [],
+      subscriptions: [],
+      createdAt: new Date().toISOString(),
+    };
+    state.customers.push(profile);
+  }
+  if (!profile.savedAddresses) profile.savedAddresses = [];
+  if (!profile.wishlistProductIds) profile.wishlistProductIds = [];
+  if (!profile.subscriptions) profile.subscriptions = [];
+  return profile;
+}
+
+export function createStoreBranchInState(
+  state: DatabaseState,
+  user: SafeUser,
+  input: {
+    name: string;
+    code: string;
+    address: string;
+    phone: string;
+    latitude?: number;
+    longitude?: number;
+    operatingHours?: string;
+    managerId?: string;
+    onlineOrderingEnabled?: boolean;
+    acceptsOrders?: boolean;
+    deliverySettings?: {
+      radiusKm: number;
+      minOrderAmountPaise: number;
+      baseDeliveryFeePaise: number;
+      perKmFeePaise: number;
+      freeDeliveryAbovePaise: number;
+    };
+  }
+): StoreBranch {
+  if (!hasPermission(user.role, "settings:manage")) {
+    throw new HttpError(403, "Only shop owner or admin can create store branches");
+  }
+  const cleanCode = input.code.trim().toUpperCase();
+  const dup = state.stores.some(
+    (s) => s.businessId === user.businessId && s.code.toLowerCase() === cleanCode.toLowerCase()
+  );
+  if (dup) {
+    throw new HttpError(409, `Store code "${cleanCode}" already exists`);
+  }
+
+  const manager = input.managerId
+    ? state.users.find(
+        (u) => u.id === input.managerId && u.businessId === user.businessId
+      )
+    : undefined;
+
+  const now = new Date().toISOString();
+  const accepts = input.acceptsOrders ?? input.onlineOrderingEnabled ?? true;
+  const newStore: StoreBranch = {
+    id: uid("store"),
+    businessId: user.businessId,
+    name: input.name.trim(),
+    code: cleanCode,
+    address: input.address.trim(),
+    phone: input.phone.trim(),
+    latitude: input.latitude ?? 12.9716,
+    longitude: input.longitude ?? 77.5946,
+    operatingHours: input.operatingHours?.trim() || "07:00 - 22:00",
+    managerId: manager?.id,
+    managerName: manager?.name,
+    isPrimary: false,
+    isActive: true,
+    acceptsOrders: accepts,
+    onlineOrderingEnabled: accepts,
+    deliverySettings: input.deliverySettings ?? {
+      radiusKm: 20,
+      minOrderAmountPaise: 19900,
+      baseDeliveryFeePaise: 2000,
+      perKmFeePaise: 200,
+      freeDeliveryAbovePaise: 50000,
+    },
+    restrictDeliveryToZipcodes: false,
+    serviceableZipcodes: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  state.stores.push(newStore);
+
+  // Initialize zero store-specific inventory rows for all central catalog products
+  const bizProducts = state.products.filter(
+    (p) => p.businessId === user.businessId && !p.deletedAt
+  );
+  for (const p of bizProducts) {
+    state.inventory.push({
+      id: uid("inv"),
+      businessId: user.businessId,
+      storeId: newStore.id,
+      productId: p.id,
+      quantity: 0,
+      reservedQuantity: 0,
+      updatedAt: now,
+    });
+  }
+
+  const owner = state.users.find((u) => u.id === user.id);
+  if (owner && !owner.storeIds.includes(newStore.id)) {
+    owner.storeIds.push(newStore.id);
+  }
+  if (manager && !manager.storeIds.includes(newStore.id)) {
+    manager.storeIds.push(newStore.id);
+  }
+
+  appendAudit(state, {
+    businessId: user.businessId,
+    storeId: newStore.id,
+    user,
+    action: "STORE_CREATED",
+    entity: "store",
+    entityId: newStore.id,
+    details: `Created store ${newStore.name} (${newStore.code}, radius ${newStore.deliverySettings.radiusKm} km)`,
+  });
+
+  return newStore;
+}
+
+export function updateStoreBranchInState(
+  state: DatabaseState,
+  user: SafeUser,
+  storeId: string,
+  input: {
+    name?: string;
+    address?: string;
+    phone?: string;
+    latitude?: number;
+    longitude?: number;
+    operatingHours?: string;
+    managerId?: string;
+  }
+): StoreBranch {
+  if (!hasPermission(user.role, "settings:manage")) {
+    throw new HttpError(403, "Only shop owner or admin can update store settings");
+  }
+  const branch = state.stores.find(
+    (s) => s.id === storeId && s.businessId === user.businessId
+  );
+  if (!branch) throw new HttpError(404, "Store branch not found");
+
+  if (input.name !== undefined) branch.name = input.name.trim();
+  if (input.address !== undefined) branch.address = input.address.trim();
+  if (input.phone !== undefined) branch.phone = input.phone.trim();
+  if (input.latitude !== undefined) branch.latitude = input.latitude;
+  if (input.longitude !== undefined) branch.longitude = input.longitude;
+  if (input.operatingHours !== undefined) branch.operatingHours = input.operatingHours.trim();
+
+  if (input.managerId !== undefined) {
+    if (input.managerId === "") {
+      branch.managerId = undefined;
+      branch.managerName = undefined;
+    } else {
+      const mgr = state.users.find(
+        (u) => u.id === input.managerId && u.businessId === user.businessId
+      );
+      if (!mgr) throw new HttpError(404, "Assigned manager not found");
+      branch.managerId = mgr.id;
+      branch.managerName = mgr.name;
+      if (!mgr.storeIds.includes(branch.id)) {
+        mgr.storeIds.push(branch.id);
+      }
+    }
+  }
+
+  branch.updatedAt = new Date().toISOString();
+  appendAudit(state, {
+    businessId: user.businessId,
+    storeId: branch.id,
+    user,
+    action: "STORE_UPDATED",
+    entity: "store",
+    entityId: branch.id,
+    details: `Updated store details for ${branch.name} (${branch.code})`,
+  });
+  return branch;
+}
+
+export function toggleStoreBranchStatusInState(
+  state: DatabaseState,
+  user: SafeUser,
+  storeId: string,
+  input: { isActive?: boolean; acceptsOrders?: boolean }
+): StoreBranch {
+  if (!hasPermission(user.role, "settings:manage")) {
+    throw new HttpError(403, "Only shop owner or admin can change store status");
+  }
+  const branch = state.stores.find(
+    (s) => s.id === storeId && s.businessId === user.businessId
+  );
+  if (!branch) throw new HttpError(404, "Store branch not found");
+
+  if (typeof input.isActive === "boolean") {
+    branch.isActive = input.isActive;
+    if (!input.isActive) {
+      branch.acceptsOrders = false;
+      branch.onlineOrderingEnabled = false;
+    }
+  }
+  if (typeof input.acceptsOrders === "boolean") {
+    branch.acceptsOrders = branch.isActive ? input.acceptsOrders : false;
+    branch.onlineOrderingEnabled = branch.acceptsOrders;
+  }
+
+  branch.updatedAt = new Date().toISOString();
+  appendAudit(state, {
+    businessId: user.businessId,
+    storeId: branch.id,
+    user,
+    action: "STORE_STATUS_CHANGED",
+    entity: "store",
+    entityId: branch.id,
+    details: `${branch.code} status -> active:${branch.isActive}, acceptsOrders:${branch.acceptsOrders}`,
+  });
+  return branch;
+}
+
+export function updateStoreDeliverySettingsInState(
+  state: DatabaseState,
+  user: SafeUser,
+  storeId: string,
+  settings: {
+    radiusKm: number;
+    minOrderAmountPaise: number;
+    baseDeliveryFeePaise: number;
+    perKmFeePaise: number;
+    freeDeliveryAbovePaise: number;
+  }
+): StoreBranch {
+  if (!hasPermission(user.role, "settings:manage")) {
+    throw new HttpError(403, "Only shop owner or admin can configure delivery radius and fees");
+  }
+  const branch = state.stores.find(
+    (s) => s.id === storeId && s.businessId === user.businessId
+  );
+  if (!branch) throw new HttpError(404, "Store branch not found");
+
+  branch.deliverySettings = { ...settings };
+  branch.updatedAt = new Date().toISOString();
+
+  appendAudit(state, {
+    businessId: user.businessId,
+    storeId: branch.id,
+    user,
+    action: "STORE_DELIVERY_SETTINGS_UPDATED",
+    entity: "store",
+    entityId: branch.id,
+    details: `${branch.code} delivery settings -> radius ${settings.radiusKm} km, base ₹${(
+      settings.baseDeliveryFeePaise / 100
+    ).toFixed(0)}, perKm ₹${(settings.perKmFeePaise / 100).toFixed(0)}`,
+  });
+  return branch;
+}
+
+export function updateCustomerAccountInState(
+  state: DatabaseState,
+  user: SafeUser,
+  input:
+    | {
+        action: "add_address";
+        label: "Home" | "Work" | "Other";
+        address: string;
+        zipcode: string;
+        latitude?: number;
+        longitude?: number;
+      }
+    | { action: "remove_address"; addressId: string }
+    | { action: "toggle_wishlist"; productId: string }
+    | {
+        action: "create_subscription";
+        storeId: string;
+        productId: string;
+        quantity: number;
+        frequency: "daily" | "weekly" | "monthly";
+      }
+    | {
+        action: "update_subscription";
+        subscriptionId: string;
+        mode: "pause" | "resume" | "skip_next" | "update_qty";
+        quantity?: number;
+      }
+) {
+  const profile = getOrCreateCustomerProfileForUser(state, user);
+  const now = new Date().toISOString();
+
+  if (input.action === "add_address") {
+    if (!/^\d{5,6}$/.test(input.zipcode.trim())) {
+      throw new HttpError(400, "Valid 5 or 6 digit pincode is required");
+    }
+    profile.savedAddresses!.push({
+      id: uid("addr"),
+      label: input.label,
+      address: input.address.trim(),
+      zipcode: input.zipcode.trim(),
+      latitude: input.latitude,
+      longitude: input.longitude,
+    });
+  } else if (input.action === "remove_address") {
+    profile.savedAddresses = profile.savedAddresses!.filter(
+      (a) => a.id !== input.addressId
+    );
+  } else if (input.action === "toggle_wishlist") {
+    const exists = profile.wishlistProductIds!.includes(input.productId);
+    profile.wishlistProductIds = exists
+      ? profile.wishlistProductIds!.filter((id) => id !== input.productId)
+      : [...profile.wishlistProductIds!, input.productId];
+  } else if (input.action === "create_subscription") {
+    const product = state.products.find(
+      (p) => p.id === input.productId && p.businessId === user.businessId && !p.deletedAt
+    );
+    if (!product) throw new HttpError(404, "Product not found");
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    profile.subscriptions!.unshift({
+      id: uid("sub"),
+      storeId: input.storeId,
+      productId: product.id,
+      productName: product.name,
+      unit: product.unit,
+      unitPricePaise: product.sellingPricePaise,
+      quantity: Math.max(1, input.quantity),
+      frequency: input.frequency,
+      status: "active",
+      nextDeliveryDate: tomorrow,
+      skippedDates: [],
+      createdAt: now,
+    });
+  } else if (input.action === "update_subscription") {
+    const sub = profile.subscriptions!.find((s) => s.id === input.subscriptionId);
+    if (!sub) throw new HttpError(404, "Subscription not found");
+    if (input.mode === "pause") sub.status = "paused";
+    else if (input.mode === "resume") sub.status = "active";
+    else if (input.mode === "update_qty" && input.quantity) {
+      sub.quantity = Math.max(1, input.quantity);
+    } else if (input.mode === "skip_next") {
+      sub.skippedDates.push(sub.nextDeliveryDate);
+      const stepDays =
+        sub.frequency === "daily" ? 1 : sub.frequency === "weekly" ? 7 : 30;
+      const next = new Date(
+        new Date(sub.nextDeliveryDate).getTime() + stepDays * 24 * 60 * 60 * 1000
+      );
+      sub.nextDeliveryDate = next.toISOString().slice(0, 10);
+    }
+  }
+
+  return profile;
 }
 
 export function updateDeliveryOrderInState(

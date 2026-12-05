@@ -51,6 +51,7 @@ export function resolveStoreIdForUser(
     const allowed =
       user.role === "shop_owner" ||
       user.role === "super_admin" ||
+      user.role === "customer" ||
       user.storeIds.includes(requestedStoreId);
     const exists = bizStores.some((s) => s.id === requestedStoreId);
     if (!allowed || !exists) {

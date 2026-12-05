@@ -74,6 +74,14 @@ export interface ServiceableZipcode {
   isActive: boolean;
 }
 
+export interface StoreDeliverySettings {
+  radiusKm: number;
+  minOrderAmountPaise: number;
+  baseDeliveryFeePaise: number;
+  perKmFeePaise: number;
+  freeDeliveryAbovePaise: number;
+}
+
 export interface StoreBranch {
   id: string;
   businessId: string;
@@ -81,9 +89,16 @@ export interface StoreBranch {
   code: string;
   address: string;
   phone: string;
+  latitude?: number;
+  longitude?: number;
+  operatingHours?: string;
+  managerId?: string;
+  managerName?: string;
   isPrimary: boolean;
   isActive: boolean;
+  acceptsOrders: boolean;
   onlineOrderingEnabled: boolean;
+  deliverySettings: StoreDeliverySettings;
   restrictDeliveryToZipcodes: boolean;
   serviceableZipcodes: ServiceableZipcode[];
   createdAt: string;
@@ -328,6 +343,30 @@ export interface ReturnRecord {
   createdAt: string;
 }
 
+export interface SavedCustomerAddress {
+  id: string;
+  label: "Home" | "Work" | "Other";
+  address: string;
+  zipcode: string;
+  latitude?: number;
+  longitude?: number;
+}
+
+export interface CustomerSubscription {
+  id: string;
+  storeId: string;
+  productId: string;
+  productName: string;
+  unit: ProductUnit;
+  unitPricePaise: number;
+  quantity: number;
+  frequency: "daily" | "weekly" | "monthly";
+  status: "active" | "paused";
+  nextDeliveryDate: string;
+  skippedDates: string[];
+  createdAt: string;
+}
+
 export interface CustomerSummary {
   id: string;
   businessId: string;
@@ -339,6 +378,9 @@ export interface CustomerSummary {
   outstandingUdhaarPaise: number;
   loyaltyPoints: number;
   totalPurchasesPaise: number;
+  savedAddresses?: SavedCustomerAddress[];
+  wishlistProductIds?: string[];
+  subscriptions?: CustomerSubscription[];
   createdAt: string;
 }
 
@@ -443,6 +485,8 @@ export interface DeliveryOrder {
   deliveryInstructions?: string;
   items: DeliveryOrderItem[];
   subtotalPaise: number;
+  discountPaise?: number;
+  couponCode?: string;
   deliveryChargePaise: number;
   grandTotalPaise: number;
   paymentMethod: "cod" | "upi_on_delivery" | "prepaid_online";

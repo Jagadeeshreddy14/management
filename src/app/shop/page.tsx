@@ -1,108 +1,215 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
-  ShoppingBag,
+  Home,
+  LayoutGrid,
   Search,
+  Package,
+  User,
+  Bell,
+  MapPin,
+  LocateFixed,
+  Map as MapIcon,
+  ShoppingCart,
   Plus,
   Minus,
-  MapPin,
-  PackageCheck,
-  Clock,
-  KeyRound,
-  XCircle,
-  LocateFixed,
-  Navigation,
+  Tag,
   CheckCircle2,
   AlertTriangle,
-  Map as MapIcon,
+  X,
+  Heart,
+  Repeat,
+  CreditCard,
+  Headphones,
+  LogOut,
+  RotateCcw,
+  Pause,
+  Play,
+  SkipForward,
+  Trash2,
+  ChevronRight,
+  Clock,
+  FileText,
+  Mail,
 } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
 import { formatINR } from "@/lib/money";
-import type { Category, DeliveryOrder, StoreBranch } from "@/types/domain";
+import type {
+  Business,
+  Category,
+  CustomerSubscription,
+  DeliveryOrder,
+  SaleRecord,
+  SavedCustomerAddress,
+  StoreBranch,
+} from "@/types/domain";
 import { MapLocationPickerModal } from "@/components/MapLocationPickerModal";
-import { LiveDeliveryMapModal } from "@/components/LiveDeliveryMapModal";
+import { LiveOrderTrackerCard } from "@/components/LiveOrderTrackerCard";
+import { ReceiptPreviewModal } from "@/components/ReceiptPreviewModal";
+import {
+  ShopProductCard,
+  type StorefrontProduct,
+} from "@/components/ShopProductCard";
+import { getCategoryImageUrl, getProductImageUrl } from "@/lib/product-images";
 
-interface StorefrontProduct {
-  id: string;
-  name: string;
-  brand: string;
-  categoryId: string;
-  categoryName: string;
-  sellingPricePaise: number;
-  mrpPaise: number;
-  unit: string;
-  gstRatePercent: number;
-  stockQuantity: number;
+type NavSection = "home" | "categories" | "search" | "orders" | "account";
+type AccountSubTab = "addresses" | "wishlist" | "subscriptions" | "payments" | "support";
+
+interface PaymentHistoryItem {
+  orderId: string;
+  orderNumber: string;
+  amountPaise: number;
+  method: string;
+  paid: boolean;
+  status: string;
+  createdAt: string;
 }
 
 export default function CustomerShopPage() {
-  const { user, activeStoreId, setActiveStoreId } = useAppStore();
-  const [tab, setTab] = useState<"browse" | "orders">("browse");
+  const router = useRouter();
+  const { user, activeStoreId, setActiveStoreId, logout } = useAppStore();
+
+  const [section, setSection] = useState<NavSection>("home");
+  const [accountTab, setAccountTab] = useState<AccountSubTab>("addresses");
+  const [loading, setLoading] = useState(true);
+
   const [products, setProducts] = useState<StorefrontProduct[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [branches, setBranches] = useState<StoreBranch[]>([]);
+  const [orderStores, setOrderStores] = useState<StoreBranch[]>([]);
+  const [business, setBusiness] = useState<Business | null>(null);
   const [orders, setOrders] = useState<DeliveryOrder[]>([]);
+  const [invoicesByOrderId, setInvoicesByOrderId] = useState<Record<string, SaleRecord>>({});
+  const [activeInvoiceSale, setActiveInvoiceSale] = useState<SaleRecord | null>(null);
+  const [openInvoiceEmailForm, setOpenInvoiceEmailForm] = useState(false);
+  const [emailingOrderId, setEmailingOrderId] = useState<string | null>(null);
+  const [invoiceEmail, setInvoiceEmail] = useState("");
+  const invoiceEmailInitRef = useRef(false);
+  const [savedAddresses, setSavedAddresses] = useState<SavedCustomerAddress[]>([]);
+  const [wishlistIds, setWishlistIds] = useState<string[]>([]);
+  const [subscriptions, setSubscriptions] = useState<CustomerSubscription[]>([]);
+  const [paymentHistory, setPaymentHistory] = useState<PaymentHistoryItem[]>([]);
 
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("");
+  const [onlyInStock, setOnlyInStock] = useState(false);
+  const [onlyOffers, setOnlyOffers] = useState(false);
+  const [sortBy, setSortBy] = useState<"default" | "price_asc" | "discount_desc">("default");
+
   const [cart, setCart] = useState<Record<string, number>>({});
+  const [couponInput, setCouponInput] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState(
-    "14, 7th Cross, Indiranagar, Bengaluru"
+    "14, 7th Cross, HAL 2nd Stage, Indiranagar, Bengaluru"
   );
   const [deliveryZipcode, setDeliveryZipcode] = useState("560038");
   const [customerLocation, setCustomerLocation] = useState<{
     latitude: number;
     longitude: number;
   } | null>(null);
-  const [detectingLocation, setDetectingLocation] = useState(false);
-  const [locationHint, setLocationHint] = useState("");
-  const [showMapPicker, setShowMapPicker] = useState(false);
-  const [trackingOrder, setTrackingOrder] = useState<DeliveryOrder | null>(null);
-
   const [deliveryInstructions, setDeliveryInstructions] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<
     "cod" | "upi_on_delivery" | "prepaid_online"
   >("cod");
-  const [message, setMessage] = useState("");
-  const [submitting, setSubmitting] = useState(false);
 
-  const loadStorefront = async () => {
-    const storeParam = activeStoreId ? `?storeId=${encodeURIComponent(activeStoreId)}` : "";
-    const [prodRes, ordRes] = await Promise.all([
-      fetch(`/api/storefront/products${storeParam}`, { cache: "no-store" }),
-      fetch("/api/storefront/orders", { cache: "no-store" }),
-    ]);
-    if (prodRes.ok) {
-      const p = await prodRes.json();
-      setProducts(p.products ?? []);
-      setCategories(p.categories ?? []);
-      setBranches(p.branches ?? []);
-    }
-    if (ordRes.ok) {
-      const o = await ordRes.json();
-      setOrders(o.orders ?? []);
+  const [detectingLocation, setDetectingLocation] = useState(false);
+  const [locationHint, setLocationHint] = useState("");
+  const [showMapPicker, setShowMapPicker] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [detailProduct, setDetailProduct] = useState<StorefrontProduct | null>(null);
+  const [subFreq, setSubFreq] = useState<"daily" | "weekly" | "monthly">("daily");
+  const [subQty, setSubQty] = useState(1);
+
+  // Add new address form state
+  const [newAddrLabel, setNewAddrLabel] = useState<"Home" | "Work" | "Other">("Home");
+  const [newAddrText, setNewAddrText] = useState("");
+  const [newAddrZip, setNewAddrZip] = useState("560038");
+
+  const [message, setMessage] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const desktopSearchRef = useRef<HTMLInputElement>(null);
+
+  const loadAll = async () => {
+    setLoading(true);
+    try {
+      const storeParam = activeStoreId
+        ? `?storeId=${encodeURIComponent(activeStoreId)}`
+        : "";
+      const [prodRes, ordRes, accRes] = await Promise.all([
+        fetch(`/api/storefront/products${storeParam}`, { cache: "no-store" }),
+        fetch("/api/storefront/orders", { cache: "no-store" }),
+        fetch("/api/storefront/account", { cache: "no-store" }),
+      ]);
+      if (prodRes.ok) {
+        const p = await prodRes.json();
+        setProducts(p.products ?? []);
+        setCategories(p.categories ?? []);
+        setBranches(p.branches ?? []);
+        if (p.storeId && p.storeId !== activeStoreId) {
+          setActiveStoreId(p.storeId);
+        }
+      } else {
+        const errData = await prodRes.json().catch(() => ({}));
+        setErrorMsg(errData.error || "Unable to load store products.");
+      }
+      if (ordRes.ok) {
+        const o = await ordRes.json();
+        setOrders(o.orders ?? []);
+        if (o.stores) setOrderStores(o.stores);
+        if (o.business) setBusiness(o.business);
+        if (o.invoicesByOrderId) setInvoicesByOrderId(o.invoicesByOrderId);
+      }
+      if (accRes.ok) {
+        const a = await accRes.json();
+        setSavedAddresses(a.savedAddresses ?? []);
+        setWishlistIds(a.wishlistProductIds ?? []);
+        setSubscriptions(a.subscriptions ?? []);
+        setPaymentHistory(a.paymentHistory ?? []);
+        if (a.savedAddresses?.[0]) {
+          setDeliveryAddress(a.savedAddresses[0].address);
+          setDeliveryZipcode(a.savedAddresses[0].zipcode);
+          if (a.savedAddresses[0].latitude && a.savedAddresses[0].longitude) {
+            setCustomerLocation({
+              latitude: a.savedAddresses[0].latitude,
+              longitude: a.savedAddresses[0].longitude,
+            });
+          }
+        }
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadStorefront();
+    if (user?.email && !invoiceEmailInitRef.current) {
+      invoiceEmailInitRef.current = true;
+      setInvoiceEmail(user.email);
+    }
+  }, [user?.email]);
+
+  useEffect(() => {
+    loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeStoreId]);
 
-  // Periodically refresh orders on My Orders tab to display live rider GPS updates
   useEffect(() => {
-    if (tab !== "orders") return;
+    if (section !== "orders") return;
     const timer = setInterval(() => {
       fetch("/api/storefront/orders", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (d?.orders) setOrders(d.orders);
+          if (d?.invoicesByOrderId) setInvoicesByOrderId(d.invoicesByOrderId);
         })
         .catch(() => {});
     }, 10000);
     return () => clearInterval(timer);
-  }, [tab]);
+  }, [section]);
 
   const currentBranch = useMemo(
     () => branches.find((b) => b.id === activeStoreId) ?? branches[0] ?? null,
@@ -131,7 +238,7 @@ export default function CustomerShopPage() {
       return;
     }
     setDetectingLocation(true);
-    setLocationHint("Detecting your live GPS coordinates…");
+    setLocationHint("Detecting live GPS location…");
 
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
@@ -148,19 +255,13 @@ export default function CustomerShopPage() {
             if (data.address) setDeliveryAddress(data.address);
             if (data.zipcode && /^\d{5,6}$/.test(data.zipcode)) {
               setDeliveryZipcode(data.zipcode);
-              setLocationHint(
-                `Live location detected (${lat.toFixed(4)}, ${lon.toFixed(4)}) · Zipcode ${data.zipcode}`
-              );
+              setLocationHint(`GPS detected · PIN ${data.zipcode}`);
             } else {
-              setLocationHint(
-                `GPS detected (${lat.toFixed(4)}, ${lon.toFixed(4)}). Confirm your 6-digit delivery zipcode below.`
-              );
+              setLocationHint(`GPS detected (${lat.toFixed(4)}, ${lon.toFixed(4)})`);
             }
           }
         } catch {
-          setLocationHint(
-            `GPS detected (${lat.toFixed(4)}, ${lon.toFixed(4)}). Confirm your zipcode below.`
-          );
+          setLocationHint(`GPS detected (${lat.toFixed(4)}, ${lon.toFixed(4)})`);
         } finally {
           setDetectingLocation(false);
         }
@@ -169,18 +270,21 @@ export default function CustomerShopPage() {
         setDetectingLocation(false);
         setLocationHint(
           err.code === err.PERMISSION_DENIED
-            ? "Location permission denied. Please enter your address and zipcode manually."
-            : "Could not detect GPS location. Enter your address and zipcode manually."
+            ? "Location permission denied. Pin on map or pick a saved address."
+            : "GPS unavailable. Pin on map or select a saved address."
         );
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );
   };
 
+  // Filtered products for Categories & Search views
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return products
+    const list = products
       .filter((p) => (selectedCategory ? p.categoryId === selectedCategory : true))
+      .filter((p) => (onlyInStock ? p.stockQuantity > 0 : true))
+      .filter((p) => (onlyOffers ? p.mrpPaise > p.sellingPricePaise : true))
       .filter((p) => {
         if (!q) return true;
         return (
@@ -189,7 +293,55 @@ export default function CustomerShopPage() {
           p.categoryName.toLowerCase().includes(q)
         );
       });
-  }, [products, selectedCategory, search]);
+
+    if (sortBy === "price_asc") {
+      return [...list].sort((a, b) => a.sellingPricePaise - b.sellingPricePaise);
+    }
+    if (sortBy === "discount_desc") {
+      return [...list].sort((a, b) => {
+        const da = a.mrpPaise > 0 ? (a.mrpPaise - a.sellingPricePaise) / a.mrpPaise : 0;
+        const db = b.mrpPaise > 0 ? (b.mrpPaise - b.sellingPricePaise) / b.mrpPaise : 0;
+        return db - da;
+      });
+    }
+    return list;
+  }, [products, selectedCategory, onlyInStock, onlyOffers, search, sortBy]);
+
+  // Curated Home sections from live backend catalog & real customer orders
+  const todaysOffers = useMemo(
+    () =>
+      products
+        .filter((p) => p.mrpPaise > p.sellingPricePaise && p.stockQuantity > 0)
+        .sort(
+          (a, b) =>
+            (b.mrpPaise - b.sellingPricePaise) / b.mrpPaise -
+            (a.mrpPaise - a.sellingPricePaise) / a.mrpPaise
+        )
+        .slice(0, 8),
+    [products]
+  );
+
+  const recentlyPurchased = useMemo(() => {
+    const ids = new Set<string>();
+    for (const o of orders) {
+      for (const it of o.items) ids.add(it.productId);
+    }
+    return products.filter((p) => ids.has(p.id)).slice(0, 8);
+  }, [orders, products]);
+
+  const monthlyEssentials = useMemo(
+    () =>
+      products
+        .filter(
+          (p) =>
+            p.categoryName.toLowerCase().includes("rice") ||
+            p.categoryName.toLowerCase().includes("atta") ||
+            p.categoryName.toLowerCase().includes("oil") ||
+            p.categoryName.toLowerCase().includes("household")
+        )
+        .slice(0, 8),
+    [products]
+  );
 
   const cartItems = useMemo(() => {
     return Object.entries(cart)
@@ -201,20 +353,75 @@ export default function CustomerShopPage() {
       .filter((x): x is { product: StorefrontProduct; qty: number } => Boolean(x));
   }, [cart, products]);
 
+  const totalItemCount = cartItems.reduce((a, c) => a + c.qty, 0);
   const subtotalPaise = cartItems.reduce(
     (sum, item) => sum + item.product.sellingPricePaise * item.qty,
     0
   );
+  const mrpTotalPaise = cartItems.reduce(
+    (sum, item) =>
+      sum + Math.max(item.product.mrpPaise, item.product.sellingPricePaise) * item.qty,
+    0
+  );
+  const mrpSavingsPaise = Math.max(0, mrpTotalPaise - subtotalPaise);
+
+  const couponDiscountPaise = useMemo(() => {
+    if (appliedCoupon === "PAVAN50" && subtotalPaise >= 30000) return 5000;
+    if (appliedCoupon === "FRESH10") {
+      return Math.min(10000, Math.round(subtotalPaise * 0.1));
+    }
+    return 0;
+  }, [appliedCoupon, subtotalPaise]);
+
+  const netSubtotalPaise = Math.max(0, subtotalPaise - couponDiscountPaise);
   const baseZipCharge = matchedZipcode?.deliveryChargePaise ?? 2500;
   const deliveryChargePaise =
-    subtotalPaise === 0 || subtotalPaise >= 50000 ? 0 : baseZipCharge;
-  const grandTotalPaise = subtotalPaise + deliveryChargePaise;
+    netSubtotalPaise === 0 || netSubtotalPaise >= 50000 ? 0 : baseZipCharge;
+  const grandTotalPaise = netSubtotalPaise + deliveryChargePaise;
+
+  const addOne = (p: StorefrontProduct) => {
+    setCart((prev) => ({
+      ...prev,
+      [p.id]: Math.min(p.stockQuantity, (prev[p.id] ?? 0) + 1),
+    }));
+  };
+  const decOne = (productId: string) => {
+    setCart((prev) => ({
+      ...prev,
+      [productId]: Math.max(0, (prev[productId] ?? 0) - 1),
+    }));
+  };
+
+  const handleApplyCoupon = () => {
+    setErrorMsg("");
+    const code = couponInput.trim().toUpperCase();
+    if (!code) {
+      setAppliedCoupon("");
+      return;
+    }
+    if (code === "PAVAN50") {
+      if (subtotalPaise < 30000) {
+        setErrorMsg("Coupon PAVAN50 requires minimum cart value of ₹300.");
+        return;
+      }
+      setAppliedCoupon("PAVAN50");
+      setMessage("Coupon PAVAN50 applied (₹50 OFF)!");
+      return;
+    }
+    if (code === "FRESH10") {
+      setAppliedCoupon("FRESH10");
+      setMessage("Coupon FRESH10 applied (10% OFF up to ₹100)!");
+      return;
+    }
+    setErrorMsg(`Invalid coupon "${code}". Available offers: PAVAN50, FRESH10.`);
+  };
 
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cartItems.length === 0) return;
     setSubmitting(true);
     setMessage("");
+    setErrorMsg("");
     try {
       const res = await fetch("/api/storefront/orders", {
         method: "POST",
@@ -225,6 +432,8 @@ export default function CustomerShopPage() {
           deliveryZipcode: deliveryZipcode.trim(),
           customerLocation: customerLocation ?? undefined,
           deliveryInstructions,
+          couponCode: appliedCoupon || undefined,
+          invoiceEmail: invoiceEmail.trim() || undefined,
           paymentMethod,
           items: cartItems.map((c) => ({
             productId: c.product.id,
@@ -234,19 +443,64 @@ export default function CustomerShopPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setMessage(data.error || "Could not place order");
+        setErrorMsg(data.error || "Could not place order");
         return;
       }
       setCart({});
+      setAppliedCoupon("");
+      setCouponInput("");
       setDeliveryInstructions("");
-      setTab("orders");
+      setMobileCartOpen(false);
+      setSection("orders");
+      const baseMsg = `Order ${data.order.orderNumber} confirmed! Share OTP ${data.order.deliveryOtp} with your delivery partner.`;
       setMessage(
-        `Order ${data.order.orderNumber} placed for ${data.order.deliveryZipcode}! Share OTP ${data.order.deliveryOtp} with the delivery rider.`
+        data.emailNotification?.message
+          ? `${baseMsg} ${data.emailNotification.message}`
+          : baseMsg
       );
-      await loadStorefront();
+      await loadAll();
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleQuickEmailOrderInvoice = async (orderId: string) => {
+    setEmailingOrderId(orderId);
+    setMessage("");
+    setErrorMsg("");
+    try {
+      const res = await fetch("/api/invoices/email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "order", orderId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || "Could not send invoice email.");
+        return;
+      }
+      setMessage(data.message || "Invoice email sent.");
+    } catch {
+      setErrorMsg("Network error while sending invoice email.");
+    } finally {
+      setEmailingOrderId(null);
+    }
+  };
+
+  const handleReorder = (ord: DeliveryOrder) => {
+    const nextCart: Record<string, number> = { ...cart };
+    for (const it of ord.items) {
+      const prod = products.find((p) => p.id === it.productId);
+      if (prod && prod.stockQuantity > 0) {
+        nextCart[it.productId] = Math.min(
+          prod.stockQuantity,
+          (nextCart[it.productId] ?? 0) + it.quantity
+        );
+      }
+    }
+    setCart(nextCart);
+    setMessage(`Added items from ${ord.orderNumber} to your cart.`);
+    setSection("home");
   };
 
   const handleCancelOrder = async (orderId: string) => {
@@ -257,532 +511,1496 @@ export default function CustomerShopPage() {
     });
     if (res.ok) {
       setMessage("Order cancelled and stock restored.");
-      await loadStorefront();
+      await loadAll();
     }
   };
 
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
-            KiranaPro Online Storefront
-          </h1>
-          <p className="text-xs text-slate-500 sm:text-sm">
-            Welcome {user?.name} · Live location detection &amp; pincode-verified grocery delivery
-          </p>
+  const mutateAccount = async (payload: Record<string, unknown>) => {
+    setErrorMsg("");
+    const res = await fetch("/api/storefront/account", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setErrorMsg(data.error || "Could not update account");
+      return false;
+    }
+    setSavedAddresses(data.savedAddresses ?? []);
+    setWishlistIds(data.wishlistProductIds ?? []);
+    setSubscriptions(data.subscriptions ?? []);
+    return true;
+  };
+
+  const renderCartPanel = () => (
+    <form
+      onSubmit={handlePlaceOrder}
+      className="flex flex-col space-y-3 rounded-[14px] border border-slate-200 bg-white p-4"
+    >
+      <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+        <div className="flex items-center gap-2">
+          <ShoppingCart className="h-4.5 w-4.5 text-[#168447]" />
+          <h2 className="text-sm font-extrabold text-[#202820]">
+            Shopping Cart ({totalItemCount})
+          </h2>
         </div>
+        {mrpSavingsPaise + couponDiscountPaise > 0 && (
+          <span className="rounded-full bg-[#F59E0B]/20 px-2.5 py-0.5 text-[10px] font-bold text-[#202820]">
+            Save {formatINR(mrpSavingsPaise + couponDiscountPaise)}
+          </span>
+        )}
+      </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {branches.length > 1 && (
-            <select
-              value={activeStoreId}
-              onChange={(e) => setActiveStoreId(e.target.value)}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
-            >
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
+      {/* Free Delivery Progress */}
+      <div className="rounded-[10px] bg-[#F4F7F4] p-2.5 text-[11px]">
+        <div className="flex justify-between font-semibold text-[#202820]">
+          {netSubtotalPaise >= 50000 ? (
+            <span className="text-[#168447]">Free delivery unlocked on this order</span>
+          ) : (
+            <span>
+              Add <strong>{formatINR(50000 - netSubtotalPaise)}</strong> for free delivery
+            </span>
           )}
-
-          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5">
-            <button
-              type="button"
-              onClick={() => setTab("browse")}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                tab === "browse" ? "bg-teal-700 text-white" : "text-slate-600"
-              }`}
-            >
-              Shop Groceries
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("orders")}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                tab === "orders" ? "bg-teal-700 text-white" : "text-slate-600"
-              }`}
-            >
-              My Orders ({orders.length})
-            </button>
-          </div>
+          <span>{Math.min(100, Math.round((netSubtotalPaise / 50000) * 100))}%</span>
+        </div>
+        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-200">
+          <div
+            className="h-full rounded-full bg-[#168447] transition-all"
+            style={{
+              width: `${Math.min(100, Math.round((netSubtotalPaise / 50000) * 100))}%`,
+            }}
+          />
         </div>
       </div>
 
-      {/* Live Zipcode Availability Strip */}
-      {currentBranch && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <MapPin className="h-4 w-4 text-teal-700" />
-            <span className="font-semibold text-slate-700">
-              {currentBranch.name} delivers to zipcodes:
-            </span>
-            {activeZipcodes.length === 0 ? (
-              <span className="text-amber-700">
-                {currentBranch.restrictDeliveryToZipcodes
-                  ? "No active delivery zipcodes configured yet"
-                  : "All nearby zipcodes"}
-              </span>
-            ) : (
-              activeZipcodes.map((z) => (
+      {cartItems.length === 0 ? (
+        <div className="py-6 text-center text-xs text-slate-500">
+          Your cart is empty. Tap <strong className="text-[#168447]">ADD</strong> on any grocery item.
+        </div>
+      ) : (
+        <div className="max-h-48 space-y-2 overflow-y-auto pr-1 text-xs">
+          {cartItems.map(({ product, qty }) => (
+            <div
+              key={product.id}
+              className="flex items-center justify-between gap-2 rounded-[10px] bg-[#F4F7F4] px-2.5 py-2"
+            >
+              <img
+                src={getProductImageUrl(product)}
+                alt={product.name}
+                className="h-10 w-10 shrink-0 rounded-[8px] border border-slate-200 bg-white object-contain p-0.5"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-bold text-[#202820]">{product.name}</div>
+                <div className="text-[11px] text-[#202820]/60">
+                  {formatINR(product.sellingPricePaise)} / {product.unit}
+                </div>
+              </div>
+              <div className="flex items-center rounded-[8px] bg-[#168447] text-white">
                 <button
-                  key={z.code}
                   type="button"
-                  onClick={() => setDeliveryZipcode(z.code)}
-                  className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold transition ${
-                    deliveryZipcode === z.code
-                      ? "bg-teal-700 text-white"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                  }`}
+                  onClick={() => decOne(product.id)}
+                  className="px-1.5 py-1"
+                  aria-label="Remove one"
                 >
-                  {z.code} ({z.areaName})
+                  <Minus className="h-3 w-3" />
                 </button>
-              ))
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+                <span className="px-1.5 text-[11px] font-bold">{qty}</span>
+                <button
+                  type="button"
+                  disabled={qty >= product.stockQuantity}
+                  onClick={() => addOne(product)}
+                  className="px-1.5 py-1 disabled:opacity-40"
+                  aria-label="Add one"
+                >
+                  <Plus className="h-3 w-3" />
+                </button>
+              </div>
+              <span className="w-16 text-right font-bold text-[#202820]">
+                {formatINR(product.sellingPricePaise * qty)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Coupon */}
+      <div className="flex gap-2 border-t border-slate-100 pt-2.5 text-xs">
+        <div className="relative flex-1">
+          <Tag className="absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#F59E0B]" />
+          <input
+            value={couponInput}
+            onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+            placeholder="Coupon (PAVAN50 / FRESH10)"
+            className="w-full rounded-[10px] border border-slate-300 py-1.5 pr-2 pl-8 font-mono text-xs uppercase"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={handleApplyCoupon}
+          className="rounded-[10px] border border-[#168447] px-3 py-1.5 font-bold text-[#168447] hover:bg-[#168447] hover:text-white"
+        >
+          Apply
+        </button>
+      </div>
+
+      {/* Saved Address Pills + Location */}
+      <div className="space-y-2 border-t border-slate-100 pt-2.5 text-xs">
+        <div className="flex items-center justify-between">
+          <span className="font-bold text-[#202820]">Delivery Address</span>
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setShowMapPicker(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800"
+              className="inline-flex items-center gap-1 font-bold text-[#168447] hover:underline"
             >
-              <MapIcon className="h-3.5 w-3.5" />
-              Set on Map
+              <MapIcon className="h-3 w-3" /> Set on Map
             </button>
             <button
               type="button"
               onClick={handleDetectLiveLocation}
               disabled={detectingLocation}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-50 px-3 py-1.5 font-semibold text-teal-800 ring-1 ring-teal-700/20 hover:bg-teal-100"
+              className="inline-flex items-center gap-1 font-bold text-[#202820] hover:underline"
             >
-              <LocateFixed className="h-3.5 w-3.5" />
-              {detectingLocation ? "Detecting…" : "Detect Live Location"}
+              <LocateFixed className="h-3 w-3 text-[#168447]" /> GPS
             </button>
           </div>
         </div>
-      )}
 
-      {message && (
-        <div className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-2.5 text-xs font-semibold text-teal-900">
-          {message}
+        {savedAddresses.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {savedAddresses.map((addr) => (
+              <button
+                key={addr.id}
+                type="button"
+                onClick={() => {
+                  setDeliveryAddress(addr.address);
+                  setDeliveryZipcode(addr.zipcode);
+                  if (addr.latitude && addr.longitude) {
+                    setCustomerLocation({
+                      latitude: addr.latitude,
+                      longitude: addr.longitude,
+                    });
+                  }
+                }}
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                  deliveryAddress === addr.address
+                    ? "border-[#168447] bg-[#168447] text-white"
+                    : "border-slate-200 bg-[#F4F7F4] text-[#202820]"
+                }`}
+              >
+                {addr.label} ({addr.zipcode})
+              </button>
+            ))}
+          </div>
+        )}
+
+        {locationHint && (
+          <div className="rounded-[10px] bg-[#F4F7F4] px-2.5 py-1.5 text-[11px] text-[#202820]">
+            {locationHint}
+          </div>
+        )}
+
+        <div className="grid grid-cols-12 gap-2">
+          <input
+            required
+            maxLength={6}
+            value={deliveryZipcode}
+            onChange={(e) => setDeliveryZipcode(e.target.value)}
+            placeholder="PIN Code"
+            className="col-span-5 rounded-[10px] border border-slate-300 px-2.5 py-2 font-mono text-xs font-bold"
+          />
+          <input
+            value={deliveryInstructions}
+            onChange={(e) => setDeliveryInstructions(e.target.value)}
+            placeholder="Delivery note (optional)"
+            className="col-span-7 rounded-[10px] border border-slate-300 px-2.5 py-2 text-xs"
+          />
         </div>
-      )}
 
-      {tab === "browse" ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="space-y-3 lg:col-span-8">
-            <div className="relative">
-              <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        {deliveryZipcode.trim().length >= 5 && (
+          <div
+            className={`flex items-center gap-1 text-[11px] font-semibold ${
+              isZipServiceable ? "text-[#168447]" : "text-rose-700"
+            }`}
+          >
+            {isZipServiceable ? (
+              <>
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Delivery available in {deliveryZipcode}
+                {matchedZipcode ? ` (${matchedZipcode.areaName})` : ""}
+              </>
+            ) : (
+              <>
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Unavailable in {deliveryZipcode}. Try:{" "}
+                {activeZipcodes.map((z) => z.code).join(", ") || "None"}
+              </>
+            )}
+          </div>
+        )}
+
+        <textarea
+          required
+          rows={2}
+          value={deliveryAddress}
+          onChange={(e) => setDeliveryAddress(e.target.value)}
+          placeholder="Flat / House No., Street, Landmark"
+          className="w-full rounded-[10px] border border-slate-300 px-2.5 py-2 text-xs"
+        />
+
+        <div className="grid grid-cols-3 gap-1.5">
+          {(
+            [
+              { id: "cod", label: "Cash (COD)" },
+              { id: "upi_on_delivery", label: "UPI Delivery" },
+              { id: "prepaid_online", label: "Pay Online" },
+            ] as const
+          ).map((pm) => (
+            <button
+              key={pm.id}
+              type="button"
+              onClick={() => setPaymentMethod(pm.id)}
+              className={`rounded-[10px] border py-2 text-[11px] font-bold transition ${
+                paymentMethod === pm.id
+                  ? "border-[#168447] bg-[#168447]/10 text-[#168447]"
+                  : "border-slate-200 text-[#202820]/75 hover:bg-[#F4F7F4]"
+              }`}
+            >
+              {pm.label}
+            </button>
+          ))}
+        </div>
+
+        <div>
+          <label className="mb-1 block text-[11px] font-semibold text-[#202820]/70">
+            Email for GST Invoice
+          </label>
+          <input
+            type="email"
+            value={invoiceEmail}
+            onChange={(e) => setInvoiceEmail(e.target.value)}
+            placeholder="you@example.com"
+            className="w-full rounded-[10px] border border-slate-300 px-2.5 py-2 text-xs"
+          />
+        </div>
+      </div>
+
+      {/* Bill Breakdown */}
+      <div className="space-y-1 rounded-[10px] bg-[#F4F7F4] p-3 text-xs">
+        <div className="flex justify-between text-[#202820]/75">
+          <span>Items Subtotal</span>
+          <span>{formatINR(subtotalPaise)}</span>
+        </div>
+        {couponDiscountPaise > 0 && (
+          <div className="flex justify-between font-semibold text-[#168447]">
+            <span>Coupon ({appliedCoupon})</span>
+            <span>-{formatINR(couponDiscountPaise)}</span>
+          </div>
+        )}
+        <div className="flex justify-between text-[#202820]/75">
+          <span>Delivery Fee</span>
+          <span className={deliveryChargePaise === 0 ? "font-bold text-[#168447]" : ""}>
+            {deliveryChargePaise === 0 ? "FREE" : formatINR(deliveryChargePaise)}
+          </span>
+        </div>
+        <div className="flex justify-between border-t border-slate-200 pt-1.5 text-sm font-extrabold text-[#202820]">
+          <span>Total Payable</span>
+          <span>{formatINR(grandTotalPaise)}</span>
+        </div>
+      </div>
+
+      <button
+        type="submit"
+        disabled={cartItems.length === 0 || submitting || !isZipServiceable}
+        className="flex w-full items-center justify-center gap-2 rounded-[12px] bg-[#168447] py-3 text-sm font-bold text-white transition hover:bg-[#126b39] disabled:bg-slate-200 disabled:text-slate-500"
+      >
+        {!isZipServiceable
+          ? "PIN Code Not Serviceable"
+          : submitting
+          ? "Placing Order…"
+          : `Checkout · ${formatINR(grandTotalPaise)}`}
+      </button>
+    </form>
+  );
+
+  const notifications = useMemo(() => {
+    const items: Array<{ id: string; title: string; subtitle: string }> = orders
+      .slice(0, 3)
+      .map((o) => ({
+        id: o.id,
+        title: `Order ${o.orderNumber} · ${o.status.replace(/_/g, " ").toUpperCase()}`,
+        subtitle:
+          o.status === "delivered"
+            ? "Delivered safely"
+            : `PIN ${o.deliveryZipcode} · OTP ${o.deliveryOtp}`,
+      }));
+    items.push({
+      id: "offer_pavan50",
+      title: "Today's Offer: Use PAVAN50",
+      subtitle: "Flat ₹50 off on grocery orders of ₹300 or more",
+    });
+    return items;
+  }, [orders]);
+
+  return (
+    <div className="min-h-screen bg-[#F4F7F4] pb-28 text-[#202820] lg:pb-8">
+      {/* Top Header (Responsive across Mobile, Tablet, Desktop) */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-3 py-2.5 sm:px-5">
+          {/* Logo + Location */}
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setSection("home")}
+              className="flex items-center gap-2 text-left"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-[#168447] text-sm font-extrabold text-white">
+                PT
+              </span>
+              <div>
+                <div className="text-sm font-extrabold tracking-tight text-[#202820] sm:text-base">
+                  Pavan Traders
+                </div>
+                <div className="text-[10px] font-semibold text-[#168447]">
+                  Fresh Groceries Delivered
+                </div>
+              </div>
+            </button>
+
+            {/* Location Selector Pill */}
+            <button
+              type="button"
+              onClick={() => setShowMapPicker(true)}
+              className="hidden items-center gap-1.5 rounded-[10px] border border-slate-200 bg-[#F4F7F4] px-3 py-1.5 text-xs font-semibold text-[#202820] hover:border-[#168447] sm:inline-flex"
+            >
+              <MapPin className="h-3.5 w-3.5 text-[#168447]" />
+              <span className="max-w-[160px] truncate">
+                {matchedZipcode
+                  ? `${matchedZipcode.areaName} (${deliveryZipcode})`
+                  : `PIN ${deliveryZipcode}`}
+              </span>
+            </button>
+          </div>
+
+          {/* Desktop Navigation */}
+          <nav className="hidden items-center gap-1 lg:flex" aria-label="Customer navigation">
+            {(
+              [
+                { id: "home", label: "Home" },
+                { id: "categories", label: "Categories" },
+                { id: "search", label: "Search" },
+                { id: "orders", label: `My Orders (${orders.length})` },
+                { id: "account", label: "My Account" },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setSection(item.id)}
+                className={`rounded-[10px] px-3 py-2 text-xs font-bold transition ${
+                  section === item.id
+                    ? "bg-[#168447] text-white"
+                    : "text-[#202820]/80 hover:bg-[#F4F7F4]"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+
+          {/* Search (Desktop/Tablet) + Notifications + Profile */}
+          <div className="flex items-center gap-2">
+            <div className="relative hidden md:block">
+              <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#168447]" />
               <input
+                ref={desktopSearchRef}
                 type="text"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search atta, milk, oil, biscuits, tea…"
-                className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pr-3 pl-9 text-sm outline-none focus:border-teal-600"
+                onFocus={() => {
+                  if (section !== "categories") setSection("search");
+                }}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  if (section !== "categories") setSection("search");
+                }}
+                placeholder="Search groceries…"
+                className="w-52 rounded-[10px] border border-slate-200 bg-[#F4F7F4] py-2 pr-3 pl-9 text-xs outline-none focus:border-[#168447] focus:bg-white xl:w-64"
               />
             </div>
 
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {branches.length > 1 && (
+              <select
+                value={activeStoreId}
+                onChange={(e) => setActiveStoreId(e.target.value)}
+                aria-label="Select store branch"
+                className="hidden rounded-[10px] border border-slate-200 bg-[#F4F7F4] px-2.5 py-2 text-xs font-semibold sm:block"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <div className="relative">
               <button
                 type="button"
-                onClick={() => setSelectedCategory("")}
-                className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
-                  selectedCategory === ""
-                    ? "bg-teal-700 text-white"
-                    : "border border-slate-200 bg-white text-slate-600"
-                }`}
+                onClick={() => setShowNotifications((v) => !v)}
+                aria-label="Notifications"
+                className="relative rounded-[10px] border border-slate-200 bg-white p-2 text-[#202820] hover:bg-[#F4F7F4]"
               >
-                All
+                <Bell className="h-4 w-4" />
+                <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#F59E0B]" />
               </button>
-              {categories.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setSelectedCategory(c.id)}
-                  className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
-                    selectedCategory === c.id
-                      ? "bg-teal-700 text-white"
-                      : "border border-slate-200 bg-white text-slate-600"
-                  }`}
-                >
-                  {c.name}
-                </button>
-              ))}
+
+              {showNotifications && (
+                <div className="absolute right-0 z-40 mt-2 w-72 rounded-[12px] border border-slate-200 bg-white p-3 shadow-lg">
+                  <div className="mb-2 flex items-center justify-between text-xs font-bold">
+                    <span>Notifications</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowNotifications(false)}
+                      className="text-slate-400"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {notifications.map((n) => (
+                      <div
+                        key={n.id}
+                        className="rounded-[10px] bg-[#F4F7F4] p-2 text-[11px]"
+                      >
+                        <div className="font-bold text-[#202820]">{n.title}</div>
+                        <div className="text-[#202820]/70">{n.subtitle}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {filteredProducts.map((p) => {
-                const qtyInCart = cart[p.id] ?? 0;
-                const out = p.stockQuantity <= 0;
-                return (
-                  <div
-                    key={p.id}
-                    className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs"
-                  >
-                    <div>
-                      <div className="text-[11px] font-semibold text-teal-700">
-                        {p.brand}
+            <button
+              type="button"
+              onClick={() => setSection("account")}
+              className="inline-flex items-center gap-1.5 rounded-[10px] border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-[#202820] hover:bg-[#F4F7F4]"
+            >
+              <User className="h-4 w-4 text-[#168447]" />
+              <span className="hidden sm:inline">{user?.name.split(" ")[0] || "Account"}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Compact Location & Search Bar (<768px) */}
+        <div className="flex flex-col gap-2 border-t border-slate-100 bg-white px-3 py-2 sm:hidden">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => setShowMapPicker(true)}
+              className="flex min-w-0 items-center gap-1 font-bold text-[#202820]"
+            >
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-[#168447]" />
+              <span className="truncate">
+                {matchedZipcode
+                  ? `${matchedZipcode.areaName} · ${deliveryZipcode}`
+                  : `PIN ${deliveryZipcode}`}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDetectLiveLocation}
+              className="shrink-0 font-bold text-[#168447]"
+            >
+              {detectingLocation ? "Locating…" : "Detect GPS"}
+            </button>
+          </div>
+          <div className="relative">
+            <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#168447]" />
+            <input
+              type="text"
+              value={search}
+              onFocus={() => setSection("search")}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setSection("search");
+              }}
+              placeholder="Search rice, milk, vegetables, snacks…"
+              className="w-full rounded-[10px] border border-slate-200 bg-[#F4F7F4] py-2 pr-3 pl-9 text-xs outline-none focus:border-[#168447] focus:bg-white"
+            />
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Container */}
+      <main className="mx-auto max-w-[1440px] px-3 py-4 sm:px-5">
+        {message && (
+          <div className="mb-4 flex items-center justify-between rounded-[12px] border border-[#168447]/30 bg-white px-4 py-2.5 text-xs font-semibold text-[#168447]">
+            <span>{message}</span>
+            <button type="button" onClick={() => setMessage("")}>
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+        {errorMsg && (
+          <div className="mb-4 flex items-center justify-between rounded-[12px] border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
+            <span>{errorMsg}</span>
+            <button type="button" onClick={() => setErrorMsg("")}>
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {(section === "home" || section === "categories" || section === "search") && (
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            {/* Center Product Experience (2-col mobile, 3-col tablet, 4-col desktop) */}
+            <div className="space-y-6 lg:col-span-9">
+              {loading ? (
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+                  {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+                    <div
+                      key={i}
+                      className="h-56 animate-pulse rounded-[12px] border border-slate-200 bg-white p-3"
+                    >
+                      <div className="h-24 rounded-[10px] bg-[#F4F7F4]" />
+                      <div className="mt-3 h-3 w-3/4 rounded bg-slate-200" />
+                      <div className="mt-2 h-3 w-1/2 rounded bg-slate-200" />
+                    </div>
+                  ))}
+                </div>
+              ) : section === "home" ? (
+                <>
+                  {/* Solid-color Promotional Banners (Zero gradients) */}
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                    <div className="flex flex-col justify-between rounded-[14px] bg-[#168447] p-5 text-white md:col-span-2">
+                      <div>
+                        <span className="inline-block rounded-full bg-[#F59E0B] px-2.5 py-0.5 text-[11px] font-extrabold text-[#202820]">
+                          DAILY GROCERY OFFERS
+                        </span>
+                        <h1 className="mt-2.5 text-xl font-extrabold sm:text-2xl">
+                          Fresh Groceries at Your Doorstep
+                        </h1>
+                        <p className="mt-1 text-xs text-white/90">
+                          Free delivery above ₹500 · Use code{" "}
+                          <strong className="rounded bg-white/20 px-1.5 py-0.5 font-mono">
+                            PAVAN50
+                          </strong>{" "}
+                          for ₹50 off orders ₹300+
+                        </p>
                       </div>
-                      <div className="mt-0.5 line-clamp-2 text-xs font-bold text-slate-900">
-                        {p.name}
-                      </div>
-                      <div className="mt-1 text-[11px] text-slate-500">
-                        {out ? "Out of stock" : `${p.stockQuantity} ${p.unit} available`}
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSection("categories")}
+                          className="rounded-[10px] bg-white px-4 py-2 text-xs font-extrabold text-[#168447] hover:bg-[#F4F7F4]"
+                        >
+                          Shop Offers Now
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowMapPicker(true)}
+                          className="rounded-[10px] border border-white/30 bg-white/10 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/20"
+                        >
+                          PIN {deliveryZipcode} · Change
+                        </button>
                       </div>
                     </div>
 
-                    <div className="mt-3">
-                      <div className="mb-2 flex items-baseline gap-1.5">
-                        <span className="text-sm font-bold text-slate-900">
-                          {formatINR(p.sellingPricePaise)}
+                    <div className="flex flex-col justify-between rounded-[14px] border border-[#F59E0B]/40 bg-white p-4">
+                      <div>
+                        <span className="inline-block rounded-full bg-[#F59E0B]/20 px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#202820]">
+                          Subscription Plans
                         </span>
-                        {p.mrpPaise > p.sellingPricePaise && (
-                          <span className="text-[11px] text-slate-400 line-through">
-                            {formatINR(p.mrpPaise)}
-                          </span>
-                        )}
+                        <h2 className="mt-2 text-base font-extrabold text-[#202820]">
+                          Daily Milk &amp; Staples
+                        </h2>
+                        <p className="mt-1 text-xs text-[#202820]/70">
+                          Schedule daily, weekly or monthly doorstep deliveries. Pause or skip anytime.
+                        </p>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountTab("subscriptions");
+                          setSection("account");
+                        }}
+                        className="mt-3 inline-flex items-center gap-1 text-xs font-extrabold text-[#168447] hover:underline"
+                      >
+                        Manage Subscriptions <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
 
-                      {qtyInCart === 0 ? (
+                  {/* Shop by Category */}
+                  <section>
+                    <div className="mb-3 flex items-center justify-between">
+                      <h2 className="text-base font-extrabold text-[#202820]">
+                        Shop by Category
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => setSection("categories")}
+                        className="text-xs font-bold text-[#168447] hover:underline"
+                      >
+                        View all →
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-4">
+                      {categories.map((c) => (
                         <button
+                          key={c.id}
                           type="button"
-                          disabled={out}
-                          onClick={() =>
-                            setCart((prev) => ({ ...prev, [p.id]: 1 }))
-                          }
-                          className="flex w-full items-center justify-center gap-1 rounded-xl bg-teal-700 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-500"
+                          onClick={() => {
+                            setSelectedCategory(c.id);
+                            setSection("categories");
+                          }}
+                          className="flex flex-col items-center rounded-[12px] border border-slate-200 bg-white p-3 text-center transition hover:border-[#168447]"
                         >
-                          <Plus className="h-3.5 w-3.5" /> Add to Cart
-                        </button>
-                      ) : (
-                        <div className="flex items-center justify-between rounded-xl border border-teal-600 bg-teal-50 px-2 py-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCart((prev) => ({
-                                ...prev,
-                                [p.id]: Math.max(0, qtyInCart - 1),
-                              }))
-                            }
-                            className="p-1 text-teal-800"
-                          >
-                            <Minus className="h-3.5 w-3.5" />
-                          </button>
-                          <span className="text-xs font-bold text-teal-900">
-                            {qtyInCart}
+                          <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-[10px] bg-[#F4F7F4] p-1">
+                            <img
+                              src={getCategoryImageUrl(c.name)}
+                              alt={c.name}
+                              className="h-full w-full object-contain"
+                            />
+                          </div>
+                          <span className="mt-2 line-clamp-2 text-[11px] font-bold text-[#202820]">
+                            {c.name}
                           </span>
-                          <button
-                            type="button"
-                            disabled={qtyInCart >= p.stockQuantity}
-                            onClick={() =>
-                              setCart((prev) => ({
-                                ...prev,
-                                [p.id]: qtyInCart + 1,
-                              }))
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+
+                  {/* Today's Offers */}
+                  <section>
+                    <div className="mb-3 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-base font-extrabold text-[#202820]">
+                          Today&apos;s Offers
+                        </h2>
+                        <span className="rounded-full bg-[#F59E0B] px-2 py-0.5 text-[10px] font-bold text-[#202820]">
+                          SAVE MORE
+                        </span>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+                      {todaysOffers.map((p) => (
+                        <ShopProductCard
+                          key={p.id}
+                          product={p}
+                          qtyInCart={cart[p.id] ?? 0}
+                          isWishlisted={wishlistIds.includes(p.id)}
+                          onAdd={() => addOne(p)}
+                          onDec={() => decOne(p.id)}
+                          onInc={() => addOne(p)}
+                          onToggleWishlist={() =>
+                            mutateAccount({ action: "toggle_wishlist", productId: p.id })
+                          }
+                          onOpenDetails={() => setDetailProduct(p)}
+                        />
+                      ))}
+                    </div>
+                  </section>
+
+                  {/* Recently Purchased */}
+                  {recentlyPurchased.length > 0 && (
+                    <section>
+                      <h2 className="mb-3 text-base font-extrabold text-[#202820]">
+                        Recently Purchased
+                      </h2>
+                      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+                        {recentlyPurchased.map((p) => (
+                          <ShopProductCard
+                            key={p.id}
+                            product={p}
+                            qtyInCart={cart[p.id] ?? 0}
+                            isWishlisted={wishlistIds.includes(p.id)}
+                            onAdd={() => addOne(p)}
+                            onDec={() => decOne(p.id)}
+                            onInc={() => addOne(p)}
+                            onToggleWishlist={() =>
+                              mutateAccount({
+                                action: "toggle_wishlist",
+                                productId: p.id,
+                              })
                             }
-                            className="p-1 text-teal-800 disabled:opacity-40"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                          </button>
+                            onOpenDetails={() => setDetailProduct(p)}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Best Sellers & Recommended */}
+                  <section>
+                    <h2 className="mb-3 text-base font-extrabold text-[#202820]">
+                      Popular &amp; Recommended Products
+                    </h2>
+                    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+                      {products.slice(0, 8).map((p) => (
+                        <ShopProductCard
+                          key={p.id}
+                          product={p}
+                          qtyInCart={cart[p.id] ?? 0}
+                          isWishlisted={wishlistIds.includes(p.id)}
+                          onAdd={() => addOne(p)}
+                          onDec={() => decOne(p.id)}
+                          onInc={() => addOne(p)}
+                          onToggleWishlist={() =>
+                            mutateAccount({ action: "toggle_wishlist", productId: p.id })
+                          }
+                          onOpenDetails={() => setDetailProduct(p)}
+                        />
+                      ))}
+                    </div>
+                  </section>
+
+                  {/* Monthly Grocery Essentials */}
+                  {monthlyEssentials.length > 0 && (
+                    <section>
+                      <h2 className="mb-3 text-base font-extrabold text-[#202820]">
+                        Monthly Grocery Essentials
+                      </h2>
+                      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+                        {monthlyEssentials.map((p) => (
+                          <ShopProductCard
+                            key={p.id}
+                            product={p}
+                            qtyInCart={cart[p.id] ?? 0}
+                            isWishlisted={wishlistIds.includes(p.id)}
+                            onAdd={() => addOne(p)}
+                            onDec={() => decOne(p.id)}
+                            onInc={() => addOne(p)}
+                            onToggleWishlist={() =>
+                              mutateAccount({
+                                action: "toggle_wishlist",
+                                productId: p.id,
+                              })
+                            }
+                            onOpenDetails={() => setDetailProduct(p)}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                </>
+              ) : (
+                /* Categories & Search Filtered View */
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-slate-200 bg-white p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setOnlyInStock((v) => !v)}
+                        className={`rounded-full border px-3 py-1 text-xs font-bold ${
+                          onlyInStock
+                            ? "border-[#168447] bg-[#168447] text-white"
+                            : "border-slate-200 text-[#202820]"
+                        }`}
+                      >
+                        In Stock Only
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOnlyOffers((v) => !v)}
+                        className={`rounded-full border px-3 py-1 text-xs font-bold ${
+                          onlyOffers
+                            ? "border-[#F59E0B] bg-[#F59E0B] text-[#202820]"
+                            : "border-slate-200 text-[#202820]"
+                        }`}
+                      >
+                        Deals Only
+                      </button>
+                    </div>
+
+                    <select
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                      className="rounded-[10px] border border-slate-200 px-2.5 py-1.5 text-xs font-semibold"
+                    >
+                      <option value="default">Sort: Relevance</option>
+                      <option value="price_asc">Price: Low to High</option>
+                      <option value="discount_desc">Highest Discount</option>
+                    </select>
+                  </div>
+
+                  {/* Mobile/Tablet Horizontal Category Strip */}
+                  <div className="flex gap-2 overflow-x-auto pb-1 lg:hidden">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCategory("")}
+                      className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold ${
+                        selectedCategory === ""
+                          ? "bg-[#168447] text-white"
+                          : "border border-slate-200 bg-white text-[#202820]"
+                      }`}
+                    >
+                      All
+                    </button>
+                    {categories.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setSelectedCategory(c.id)}
+                        className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold ${
+                          selectedCategory === c.id
+                            ? "bg-[#168447] text-white"
+                            : "border border-slate-200 bg-white text-[#202820]"
+                        }`}
+                      >
+                        {c.name}
+                      </button>
+                    ))}
+                  </div>
+
+                  {filteredProducts.length === 0 ? (
+                    <div className="rounded-[14px] border border-slate-200 bg-white p-10 text-center text-xs text-slate-500">
+                      No matching groceries found. Try clearing filters or searching another term.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+                      {filteredProducts.map((p) => (
+                        <ShopProductCard
+                          key={p.id}
+                          product={p}
+                          qtyInCart={cart[p.id] ?? 0}
+                          isWishlisted={wishlistIds.includes(p.id)}
+                          onAdd={() => addOne(p)}
+                          onDec={() => decOne(p.id)}
+                          onInc={() => addOne(p)}
+                          onToggleWishlist={() =>
+                            mutateAccount({ action: "toggle_wishlist", productId: p.id })
+                          }
+                          onOpenDetails={() => setDetailProduct(p)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Desktop Right-Side Shopping Cart Panel */}
+            <aside className="hidden lg:col-span-3 lg:block">
+              <div className="sticky top-20">{renderCartPanel()}</div>
+            </aside>
+          </div>
+        )}
+
+        {/* My Orders & Live Delivery Tracking */}
+        {section === "orders" && (
+          <div className="mx-auto max-w-4xl space-y-4">
+            <h1 className="text-xl font-extrabold text-[#202820]">
+              My Orders &amp; Live Delivery Tracking
+            </h1>
+            {orders.length === 0 ? (
+              <div className="rounded-[14px] border border-slate-200 bg-white p-10 text-center text-xs text-slate-500">
+                You haven&apos;t placed any orders yet.
+              </div>
+            ) : (
+              orders.map((ord) => (
+                <div
+                  key={ord.id}
+                  className="space-y-3 rounded-[14px] border border-slate-200 bg-white p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-extrabold text-[#202820]">
+                          {ord.orderNumber}
+                        </span>
+                        <span className="rounded-full bg-[#168447]/10 px-2.5 py-0.5 text-[11px] font-bold uppercase text-[#168447]">
+                          {ord.status.replace(/_/g, " ")}
+                        </span>
+                        <span className="rounded bg-[#F4F7F4] px-2 py-0.5 font-mono text-[10px] font-semibold">
+                          PIN {ord.deliveryZipcode}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-xs text-[#202820]/65">
+                        {new Date(ord.createdAt).toLocaleString("en-IN")} ·{" "}
+                        {ord.paymentMethod.replace(/_/g, " ").toUpperCase()}
+                      </div>
+                    </div>
+
+                    <div className="text-right">
+                      <div className="text-sm font-extrabold text-[#202820]">
+                        {formatINR(ord.grandTotalPaise)}
+                      </div>
+                      {ord.couponCode && (
+                        <div className="text-[10px] font-bold text-[#168447]">
+                          Coupon {ord.couponCode} applied
                         </div>
                       )}
                     </div>
                   </div>
+
+                  {ord.status !== "cancelled" && (
+                    <LiveOrderTrackerCard
+                      order={ord}
+                      store={
+                        orderStores.find((s) => s.id === ord.storeId) ??
+                        branches.find((s) => s.id === ord.storeId)
+                      }
+                    />
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="text-[#202820]/75">
+                      <strong>Items:</strong>{" "}
+                      {ord.items
+                        .map((it) => `${it.productName} × ${it.quantity}`)
+                        .join(", ")}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {invoicesByOrderId[ord.id] && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenInvoiceEmailForm(false);
+                            setActiveInvoiceSale(invoicesByOrderId[ord.id]);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-[10px] bg-[#168447] px-3 py-1.5 font-bold text-white hover:bg-emerald-800"
+                        >
+                          <FileText className="h-3.5 w-3.5" /> View Invoice
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={emailingOrderId === ord.id}
+                        onClick={() => {
+                          if (invoicesByOrderId[ord.id]) {
+                            setOpenInvoiceEmailForm(true);
+                            setActiveInvoiceSale(invoicesByOrderId[ord.id]);
+                          } else {
+                            handleQuickEmailOrderInvoice(ord.id);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-[10px] border border-slate-300 bg-white px-3 py-1.5 font-bold text-[#202820] hover:bg-[#F4F7F4] disabled:opacity-50"
+                      >
+                        <Mail className="h-3.5 w-3.5 text-[#168447]" />
+                        {emailingOrderId === ord.id ? "Emailing..." : "Email Invoice"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleReorder(ord)}
+                        className="inline-flex items-center gap-1 rounded-[10px] border border-[#168447] px-3 py-1.5 font-bold text-[#168447] hover:bg-[#168447] hover:text-white"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" /> Reorder
+                      </button>
+                      {ord.status === "placed" && (
+                        <button
+                          type="button"
+                          onClick={() => handleCancelOrder(ord.id)}
+                          className="inline-flex items-center gap-1 rounded-[10px] border border-rose-200 bg-rose-50 px-3 py-1.5 font-bold text-rose-700"
+                        >
+                          <X className="h-3.5 w-3.5" /> Cancel
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* My Account (Addresses, Wishlist, Subscriptions, Payments, Support) */}
+        {section === "account" && (
+          <div className="mx-auto max-w-4xl space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-slate-200 bg-white p-4">
+              <div>
+                <h1 className="text-lg font-extrabold text-[#202820]">{user?.name}</h1>
+                <p className="text-xs text-[#202820]/70">
+                  {user?.email} · {user?.phone}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  await logout();
+                  router.replace("/login");
+                }}
+                className="inline-flex items-center gap-1.5 rounded-[10px] border border-slate-200 px-3 py-2 text-xs font-bold text-[#202820] hover:bg-[#F4F7F4]"
+              >
+                <LogOut className="h-3.5 w-3.5" /> Sign Out
+              </button>
+            </div>
+
+            <div className="flex gap-1.5 overflow-x-auto pb-1">
+              {(
+                [
+                  { id: "addresses", label: "Saved Addresses", icon: MapPin },
+                  { id: "wishlist", label: `Wishlist (${wishlistIds.length})`, icon: Heart },
+                  {
+                    id: "subscriptions",
+                    label: `Subscriptions (${subscriptions.length})`,
+                    icon: Repeat,
+                  },
+                  { id: "payments", label: "Payment History", icon: CreditCard },
+                  { id: "support", label: "Support", icon: Headphones },
+                ] as const
+              ).map((t) => {
+                const Icon = t.icon;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setAccountTab(t.id)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-[10px] px-3.5 py-2 text-xs font-bold transition ${
+                      accountTab === t.id
+                        ? "bg-[#168447] text-white"
+                        : "border border-slate-200 bg-white text-[#202820]"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {t.label}
+                  </button>
                 );
               })}
             </div>
-          </div>
 
-          {/* Checkout Cart */}
-          <form
-            onSubmit={handlePlaceOrder}
-            className="h-fit space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-4"
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-              <div className="flex items-center gap-2">
-                <ShoppingBag className="h-4 w-4 text-teal-700" />
-                <h2 className="text-sm font-bold text-slate-900">
-                  Your Basket ({cartItems.reduce((a, c) => a + c.qty, 0)})
-                </h2>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowMapPicker(true)}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700 hover:underline"
-                >
-                  <MapIcon className="h-3 w-3" />
-                  Set on Map
-                </button>
-                <span className="text-slate-300">|</span>
-                <button
-                  type="button"
-                  onClick={handleDetectLiveLocation}
-                  disabled={detectingLocation}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:underline"
-                >
-                  <LocateFixed className="h-3 w-3" />
-                  {detectingLocation ? "Locating…" : "Use GPS"}
-                </button>
-              </div>
-            </div>
-
-            {cartItems.length === 0 ? (
-              <p className="py-6 text-center text-xs text-slate-400">
-                Add items from the catalog to place a delivery order.
-              </p>
-            ) : (
-              <div className="space-y-2 text-xs">
-                {cartItems.map(({ product, qty }) => (
-                  <div
-                    key={product.id}
-                    className="flex items-center justify-between border-b border-slate-100 pb-1.5"
-                  >
-                    <div className="min-w-0 pr-2">
-                      <div className="truncate font-semibold text-slate-800">
-                        {product.name}
+            {accountTab === "addresses" && (
+              <div className="space-y-4 rounded-[14px] border border-slate-200 bg-white p-4 text-xs">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {savedAddresses.map((addr) => (
+                    <div
+                      key={addr.id}
+                      className="flex flex-col justify-between rounded-[12px] border border-slate-200 bg-[#F4F7F4] p-3"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <span className="rounded bg-[#168447] px-2 py-0.5 text-[10px] font-bold text-white">
+                            {addr.label}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              mutateAccount({
+                                action: "remove_address",
+                                addressId: addr.id,
+                              })
+                            }
+                            className="text-rose-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <p className="mt-2 font-medium text-[#202820]">{addr.address}</p>
+                        <p className="mt-0.5 font-mono text-[11px] text-[#202820]/70">
+                          PIN: {addr.zipcode}
+                        </p>
                       </div>
-                      <div className="text-[11px] text-slate-500">
-                        {qty} × {formatINR(product.sellingPricePaise)}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeliveryAddress(addr.address);
+                          setDeliveryZipcode(addr.zipcode);
+                          setSection("home");
+                          setMessage(`Delivering to ${addr.label} (${addr.zipcode})`);
+                        }}
+                        className="mt-3 rounded-[8px] border border-[#168447] bg-white py-1.5 font-bold text-[#168447]"
+                      >
+                        Deliver Here
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const ok = await mutateAccount({
+                      action: "add_address",
+                      label: newAddrLabel,
+                      address: newAddrText,
+                      zipcode: newAddrZip,
+                    });
+                    if (ok) {
+                      setNewAddrText("");
+                      setMessage("Saved new delivery address.");
+                    }
+                  }}
+                  className="grid grid-cols-1 gap-2 border-t border-slate-100 pt-3 sm:grid-cols-12"
+                >
+                  <select
+                    value={newAddrLabel}
+                    onChange={(e) =>
+                      setNewAddrLabel(e.target.value as "Home" | "Work" | "Other")
+                    }
+                    className="rounded-[10px] border border-slate-300 px-2.5 py-2 font-semibold sm:col-span-2"
+                  >
+                    <option value="Home">Home</option>
+                    <option value="Work">Work</option>
+                    <option value="Other">Other</option>
+                  </select>
+                  <input
+                    required
+                    value={newAddrText}
+                    onChange={(e) => setNewAddrText(e.target.value)}
+                    placeholder="New address (Flat, street, landmark)"
+                    className="rounded-[10px] border border-slate-300 px-3 py-2 sm:col-span-6"
+                  />
+                  <input
+                    required
+                    maxLength={6}
+                    value={newAddrZip}
+                    onChange={(e) => setNewAddrZip(e.target.value)}
+                    placeholder="PIN Code"
+                    className="rounded-[10px] border border-slate-300 px-3 py-2 font-mono sm:col-span-2"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-[10px] bg-[#168447] py-2 font-bold text-white sm:col-span-2"
+                  >
+                    Save
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {accountTab === "wishlist" && (
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+                {products
+                  .filter((p) => wishlistIds.includes(p.id))
+                  .map((p) => (
+                    <ShopProductCard
+                      key={p.id}
+                      product={p}
+                      qtyInCart={cart[p.id] ?? 0}
+                      isWishlisted={true}
+                      onAdd={() => addOne(p)}
+                      onDec={() => decOne(p.id)}
+                      onInc={() => addOne(p)}
+                      onToggleWishlist={() =>
+                        mutateAccount({ action: "toggle_wishlist", productId: p.id })
+                      }
+                      onOpenDetails={() => setDetailProduct(p)}
+                    />
+                  ))}
+                {wishlistIds.length === 0 && (
+                  <div className="col-span-full rounded-[14px] border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+                    Your wishlist is empty. Tap the heart icon on any item to save it.
+                  </div>
+                )}
+              </div>
+            )}
+
+            {accountTab === "subscriptions" && (
+              <div className="space-y-3 rounded-[14px] border border-slate-200 bg-white p-4 text-xs">
+                {subscriptions.length === 0 ? (
+                  <p className="py-6 text-center text-slate-500">
+                    No active grocery subscriptions. Open any product to subscribe Daily, Weekly, or Monthly.
+                  </p>
+                ) : (
+                  subscriptions.map((sub) => (
+                    <div
+                      key={sub.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-slate-200 bg-[#F4F7F4] p-3"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-extrabold text-[#202820]">
+                            {sub.productName}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              sub.status === "active"
+                                ? "bg-[#168447] text-white"
+                                : "bg-amber-200 text-[#202820]"
+                            }`}
+                          >
+                            {sub.status}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-[#202820]/70">
+                          {sub.quantity} {sub.unit} · {sub.frequency.toUpperCase()} ·{" "}
+                          {formatINR(sub.unitPricePaise * sub.quantity)} / delivery · Next:{" "}
+                          <strong>{sub.nextDeliveryDate}</strong>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            mutateAccount({
+                              action: "update_subscription",
+                              subscriptionId: sub.id,
+                              mode: sub.status === "active" ? "pause" : "resume",
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-[8px] border border-slate-300 bg-white px-2.5 py-1.5 font-bold"
+                        >
+                          {sub.status === "active" ? (
+                            <>
+                              <Pause className="h-3 w-3" /> Pause
+                            </>
+                          ) : (
+                            <>
+                              <Play className="h-3 w-3 text-[#168447]" /> Resume
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            mutateAccount({
+                              action: "update_subscription",
+                              subscriptionId: sub.id,
+                              mode: "skip_next",
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-[8px] border border-slate-300 bg-white px-2.5 py-1.5 font-bold"
+                        >
+                          <SkipForward className="h-3 w-3" /> Skip Next
+                        </button>
                       </div>
                     </div>
-                    <span className="font-bold text-slate-900">
-                      {formatINR(product.sellingPricePaise * qty)}
-                    </span>
+                  ))
+                )}
+              </div>
+            )}
+
+            {accountTab === "payments" && (
+              <div className="space-y-2 rounded-[14px] border border-slate-200 bg-white p-4 text-xs">
+                {paymentHistory.map((ph) => (
+                  <div
+                    key={ph.orderId}
+                    className="flex items-center justify-between rounded-[10px] bg-[#F4F7F4] px-3 py-2"
+                  >
+                    <div>
+                      <div className="font-bold text-[#202820]">{ph.orderNumber}</div>
+                      <div className="text-[11px] text-[#202820]/65">
+                        {new Date(ph.createdAt).toLocaleString("en-IN")} ·{" "}
+                        {ph.method.replace(/_/g, " ").toUpperCase()}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="font-extrabold text-[#202820]">
+                        {formatINR(ph.amountPaise)}
+                      </div>
+                      <div className="text-[10px] font-bold uppercase text-[#168447]">
+                        {ph.paid ? "Paid" : "Pending / COD"}
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>
             )}
 
-            <div className="space-y-2 text-xs">
-              {locationHint && (
-                <div className="rounded-xl bg-blue-50 px-3 py-2 text-[11px] text-blue-800">
-                  {locationHint}
-                </div>
-              )}
-
-              <div>
-                <label className="mb-1 block font-semibold text-slate-700">
-                  Delivery Zipcode / Pincode
-                </label>
-                <input
-                  required
-                  maxLength={6}
-                  value={deliveryZipcode}
-                  onChange={(e) => setDeliveryZipcode(e.target.value)}
-                  placeholder="560038"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs font-bold"
-                />
-                {deliveryZipcode.trim().length >= 5 && (
-                  <div
-                    className={`mt-1 flex items-center gap-1 text-[11px] font-semibold ${
-                      isZipServiceable ? "text-emerald-700" : "text-rose-700"
-                    }`}
+            {accountTab === "support" && (
+              <div className="space-y-2 rounded-[14px] border border-slate-200 bg-white p-5 text-xs">
+                <h2 className="text-sm font-extrabold text-[#202820]">
+                  Pavan Traders Customer Support
+                </h2>
+                <p className="text-[#202820]/75">
+                  Need help with an order, missing item, or subscription schedule? Reach our store desk directly.
+                </p>
+                <div className="flex flex-wrap gap-3 pt-2">
+                  <a
+                    href={`tel:${currentBranch?.phone || "9845011223"}`}
+                    className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#168447] px-4 py-2 font-bold text-white"
                   >
-                    {isZipServiceable ? (
-                      <>
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Delivery available in {deliveryZipcode}
-                        {matchedZipcode ? ` (${matchedZipcode.areaName})` : ""}
-                      </>
-                    ) : (
-                      <>
-                        <AlertTriangle className="h-3.5 w-3.5" />
-                        Not serviceable in {deliveryZipcode}. Available:{" "}
-                        {activeZipcodes.map((z) => z.code).join(", ") || "None"}
-                      </>
-                    )}
+                    Call Store ({currentBranch?.phone || "9845011223"})
+                  </a>
+                  <div className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#F4F7F4] px-3 py-2 font-semibold">
+                    <Clock className="h-3.5 w-3.5 text-[#168447]" />
+                    Delivery Hours: 6:30 AM – 10:30 PM Daily
                   </div>
-                )}
+                </div>
               </div>
+            )}
+          </div>
+        )}
+      </main>
 
+      {/* Mobile Floating Cart Summary Bar */}
+      {totalItemCount > 0 && (section === "home" || section === "categories" || section === "search") && (
+        <div className="fixed inset-x-3 bottom-16 z-30 lg:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileCartOpen(true)}
+            className="flex w-full items-center justify-between rounded-[12px] bg-[#168447] px-4 py-3 text-white shadow-lg"
+          >
+            <div className="flex items-center gap-2.5 text-left">
+              <span className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-[#F59E0B] text-xs font-extrabold text-[#202820]">
+                {totalItemCount}
+              </span>
               <div>
-                <label className="mb-1 flex items-center gap-1 font-semibold text-slate-700">
-                  <MapPin className="h-3.5 w-3.5 text-teal-700" /> Delivery Address
-                </label>
-                <textarea
-                  required
-                  rows={2}
-                  value={deliveryAddress}
-                  onChange={(e) => setDeliveryAddress(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block font-semibold text-slate-700">
-                  Delivery Instructions (optional)
-                </label>
-                <input
-                  value={deliveryInstructions}
-                  onChange={(e) => setDeliveryInstructions(e.target.value)}
-                  placeholder="Call on arrival / leave with security"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block font-semibold text-slate-700">
-                  Payment Option
-                </label>
-                <select
-                  value={paymentMethod}
-                  onChange={(e) =>
-                    setPaymentMethod(e.target.value as typeof paymentMethod)
-                  }
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold"
-                >
-                  <option value="cod">Cash on Delivery (COD)</option>
-                  <option value="upi_on_delivery">UPI on Delivery</option>
-                  <option value="prepaid_online">Prepaid Online</option>
-                </select>
+                <div className="text-xs font-extrabold">{formatINR(grandTotalPaise)}</div>
+                <div className="text-[10px] text-white/85">
+                  {mrpSavingsPaise > 0
+                    ? `Saving ${formatINR(mrpSavingsPaise)} · Tap to checkout`
+                    : "Tap to view cart & checkout"}
+                </div>
               </div>
             </div>
-
-            <div className="space-y-1 rounded-xl bg-slate-50 p-3 text-xs">
-              <div className="flex justify-between text-slate-600">
-                <span>Items Subtotal</span>
-                <span>{formatINR(subtotalPaise)}</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Delivery Charge (Free ≥ ₹500)</span>
-                <span>{formatINR(deliveryChargePaise)}</span>
-              </div>
-              <div className="flex justify-between border-t border-slate-200 pt-1.5 text-sm font-bold text-slate-900">
-                <span>Total Payable</span>
-                <span>{formatINR(grandTotalPaise)}</span>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={cartItems.length === 0 || submitting || !isZipServiceable}
-              className="w-full rounded-xl bg-teal-700 py-2.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
-            >
-              {!isZipServiceable
-                ? "Zipcode Not Serviceable"
-                : submitting
-                ? "Placing Order…"
-                : "Place Grocery Order"}
-            </button>
-          </form>
+            <span className="inline-flex items-center gap-1 text-xs font-extrabold">
+              View Cart <ChevronRight className="h-4 w-4" />
+            </span>
+          </button>
         </div>
-      ) : (
-        <div className="space-y-3">
-          {orders.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-400">
-              You have not placed any online orders yet.
-            </div>
-          ) : (
-            orders.map((ord) => (
-              <div
-                key={ord.id}
-                className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+      )}
+
+      {/* Mobile Sticky Bottom Navigation (<1024px): Home, Categories, Search, Orders, Account */}
+      <nav
+        aria-label="Mobile customer navigation"
+        className="fixed inset-x-0 bottom-0 z-30 flex h-14 items-center justify-around border-t border-slate-200 bg-white lg:hidden"
+      >
+        {(
+          [
+            { id: "home", label: "Home", icon: Home },
+            { id: "categories", label: "Categories", icon: LayoutGrid },
+            { id: "search", label: "Search", icon: Search },
+            { id: "orders", label: "Orders", icon: Package },
+            { id: "account", label: "Account", icon: User },
+          ] as const
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = section === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setSection(item.id)}
+              className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-bold ${
+                active ? "text-[#168447]" : "text-slate-500"
+              }`}
+            >
+              <Icon className="h-4.5 w-4.5" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Mobile Checkout Drawer */}
+      {mobileCartOpen && (
+        <div className="fixed inset-0 z-50 flex items-end bg-black/50 lg:hidden">
+          <div className="max-h-[90vh] w-full overflow-y-auto rounded-t-[16px] bg-white p-4">
+            <div className="mb-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setMobileCartOpen(false)}
+                className="rounded-lg p-1 text-slate-500"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-slate-900">
-                        {ord.orderNumber}
-                      </span>
-                      <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold uppercase text-teal-800">
-                        {ord.status.replace(/_/g, " ")}
-                      </span>
-                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
-                        ZIP {ord.deliveryZipcode}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 text-xs text-slate-500">
-                      {new Date(ord.createdAt).toLocaleString("en-IN")} ·{" "}
-                      {ord.paymentMethod.replace(/_/g, " ").toUpperCase()}
-                    </div>
-                  </div>
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {renderCartPanel()}
+          </div>
+        </div>
+      )}
 
-                  <div className="flex items-center gap-3">
-                    {ord.status !== "delivered" && ord.status !== "cancelled" && (
-                      <div className="flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs">
-                        <KeyRound className="h-3.5 w-3.5 text-amber-700" />
-                        <span className="text-amber-900">Delivery OTP:</span>
-                        <strong className="font-mono text-sm text-amber-950">
-                          {ord.deliveryOtp}
-                        </strong>
-                      </div>
-                    )}
-                    <div className="text-right text-sm font-bold text-slate-900">
-                      {formatINR(ord.grandTotalPaise)}
-                    </div>
-                  </div>
+      {/* Product Details & Subscription Modal */}
+      {detailProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3">
+          <div className="w-full max-w-md rounded-[14px] bg-white p-5 shadow-xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-bold uppercase text-[#168447]">
+                  {detailProduct.brand} · {detailProduct.categoryName}
                 </div>
+                <h3 className="mt-0.5 text-base font-extrabold text-[#202820]">
+                  {detailProduct.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailProduct(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-[#F4F7F4]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
 
-                <div className="mt-3 grid grid-cols-1 gap-3 text-xs md:grid-cols-2">
-                  <div>
-                    <div className="font-semibold text-slate-700">Items</div>
-                    <ul className="mt-1 space-y-0.5 text-slate-600">
-                      {ord.items.map((it, idx) => (
-                        <li key={idx}>
-                          {it.productName} × {it.quantity} — {formatINR(it.lineTotalPaise)}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div>
-                    <div className="font-semibold text-slate-700">Delivery Info</div>
-                    <p className="mt-1 text-slate-600">{ord.deliveryAddress}</p>
-                    {ord.deliveryPersonName ? (
-                      <p className="mt-1 flex items-center gap-1 font-medium text-teal-800">
-                        <PackageCheck className="h-3.5 w-3.5" /> Rider:{" "}
-                        {ord.deliveryPersonName} ({ord.deliveryPersonPhone})
-                        {ord.vehicleNumber ? ` · ${ord.vehicleNumber}` : ""}
-                      </p>
-                    ) : (
-                      <p className="mt-1 flex items-center gap-1 text-slate-500">
-                        <Clock className="h-3.5 w-3.5" /> Awaiting rider assignment
-                      </p>
-                    )}
+            <div className="mt-3 flex h-48 items-center justify-center overflow-hidden rounded-[12px] bg-[#F4F7F4] p-3">
+              <img
+                src={getProductImageUrl(detailProduct)}
+                alt={detailProduct.name}
+                className="h-full w-full object-contain"
+              />
+            </div>
 
-                    {(ord.liveLocation || ord.customerLocation) &&
-                      ord.status !== "delivered" &&
-                      ord.status !== "cancelled" && (
-                        <div className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50 p-2.5 text-emerald-900">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-semibold">
-                              {ord.liveLocation
-                                ? `Rider Live GPS (${ord.liveLocation.latitude.toFixed(4)}, ${ord.liveLocation.longitude.toFixed(4)})`
-                                : `Pinned Dropoff (${ord.customerLocation?.latitude.toFixed(4)}, ${ord.customerLocation?.longitude.toFixed(4)})`}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setTrackingOrder(ord)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white"
-                            >
-                              <Navigation className="h-3 w-3" /> View on Map
-                            </button>
-                          </div>
-                          {ord.liveLocation && (
-                            <div className="mt-0.5 text-[10px] text-emerald-700">
-                              Updated{" "}
-                              {new Date(ord.liveLocation.updatedAt).toLocaleTimeString("en-IN")}
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                    {ord.status === "placed" && (
-                      <button
-                        type="button"
-                        onClick={() => handleCancelOrder(ord.id)}
-                        className="mt-2 inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700"
-                      >
-                        <XCircle className="h-3.5 w-3.5" /> Cancel Order
-                      </button>
-                    )}
-                  </div>
+            <div className="mt-3 flex items-center justify-between text-xs">
+              <div>
+                <span className="text-lg font-extrabold text-[#202820]">
+                  {formatINR(detailProduct.sellingPricePaise)}
+                </span>{" "}
+                {detailProduct.mrpPaise > detailProduct.sellingPricePaise && (
+                  <span className="text-slate-400 line-through">
+                    {formatINR(detailProduct.mrpPaise)}
+                  </span>
+                )}
+                <div className="text-[11px] text-[#202820]/70">
+                  Pack Unit: {detailProduct.unit} · GST {detailProduct.gstRatePercent}% ·{" "}
+                  {detailProduct.stockQuantity > 0
+                    ? `${detailProduct.stockQuantity} available`
+                    : "Out of stock"}
                 </div>
               </div>
-            ))
-          )}
+              <button
+                type="button"
+                disabled={detailProduct.stockQuantity <= 0}
+                onClick={() => {
+                  addOne(detailProduct);
+                  setDetailProduct(null);
+                }}
+                className="rounded-[10px] bg-[#168447] px-4 py-2 text-xs font-bold text-white disabled:bg-slate-200"
+              >
+                Add to Cart
+              </button>
+            </div>
+
+            {/* Quick Subscribe */}
+            <div className="mt-4 space-y-2 rounded-[12px] border border-slate-200 bg-[#F4F7F4] p-3 text-xs">
+              <div className="font-bold text-[#202820]">
+                Subscribe for Scheduled Delivery
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={subFreq}
+                  onChange={(e) =>
+                    setSubFreq(e.target.value as "daily" | "weekly" | "monthly")
+                  }
+                  className="rounded-[8px] border border-slate-300 bg-white px-2 py-1.5 font-semibold"
+                >
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly</option>
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  value={subQty}
+                  onChange={(e) => setSubQty(Math.max(1, Number(e.target.value) || 1))}
+                  className="rounded-[8px] border border-slate-300 bg-white px-2 py-1.5 font-bold"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = await mutateAccount({
+                    action: "create_subscription",
+                    storeId: activeStoreId || branches[0]?.id,
+                    productId: detailProduct.id,
+                    quantity: subQty,
+                    frequency: subFreq,
+                  });
+                  if (ok) {
+                    setDetailProduct(null);
+                    setAccountTab("subscriptions");
+                    setSection("account");
+                    setMessage("Subscription scheduled successfully.");
+                  }
+                }}
+                className="w-full rounded-[10px] border border-[#168447] bg-white py-2 font-bold text-[#168447] hover:bg-[#168447] hover:text-white"
+              >
+                Start {subFreq.toUpperCase()} Subscription
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -792,7 +2010,7 @@ export default function CustomerShopPage() {
           initialLon={customerLocation?.longitude ?? 77.6408}
           initialAddress={deliveryAddress}
           initialZipcode={deliveryZipcode}
-          branchName={currentBranch?.name || "Store"}
+          branchName={currentBranch?.name || "Pavan Traders"}
           restrictDeliveryToZipcodes={currentBranch?.restrictDeliveryToZipcodes ?? true}
           serviceableZipcodes={currentBranch?.serviceableZipcodes ?? []}
           onConfirm={(sel) => {
@@ -800,9 +2018,7 @@ export default function CustomerShopPage() {
             setDeliveryAddress(sel.address);
             if (sel.zipcode) setDeliveryZipcode(sel.zipcode);
             setLocationHint(
-              `Map pin set (${sel.latitude.toFixed(4)}, ${sel.longitude.toFixed(4)})${
-                sel.zipcode ? ` · Zipcode ${sel.zipcode}` : ""
-              }`
+              `Map location set (${sel.latitude.toFixed(4)}, ${sel.longitude.toFixed(4)})`
             );
             setShowMapPicker(false);
           }}
@@ -810,14 +2026,22 @@ export default function CustomerShopPage() {
         />
       )}
 
-      {trackingOrder && (
-        <LiveDeliveryMapModal
-          orderNumber={trackingOrder.orderNumber}
-          customerAddress={trackingOrder.deliveryAddress}
-          customerLocation={trackingOrder.customerLocation}
-          riderLocation={trackingOrder.liveLocation}
-          riderName={trackingOrder.deliveryPersonName}
-          onClose={() => setTrackingOrder(null)}
+      {activeInvoiceSale && business && (
+        <ReceiptPreviewModal
+          key={`${activeInvoiceSale.id}_${openInvoiceEmailForm ? "email" : "view"}`}
+          sale={activeInvoiceSale}
+          business={business}
+          branch={
+            orderStores.find((s) => s.id === activeInvoiceSale.storeId) ??
+            branches.find((s) => s.id === activeInvoiceSale.storeId)
+          }
+          invoiceType="order"
+          defaultEmail={invoiceEmail || user?.email || ""}
+          initialShowEmailForm={openInvoiceEmailForm}
+          onClose={() => {
+            setActiveInvoiceSale(null);
+            setOpenInvoiceEmailForm(false);
+          }}
         />
       )}
     </div>

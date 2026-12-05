@@ -6,6 +6,9 @@ export default function createNextConfig(phase: string): NextConfig {
     distDir: phase === PHASE_DEVELOPMENT_SERVER ? ".next-dev" : ".next",
     reactStrictMode: true,
     serverExternalPackages: ["firebase-admin"],
+    experimental: {
+      optimizePackageImports: ["lucide-react"],
+    },
     images: {
       unoptimized: true,
     },

@@ -44,6 +44,7 @@ import type {
   SaleRecord,
 } from "@/types/domain";
 import { ReceiptPreviewModal } from "@/components/ReceiptPreviewModal";
+import { getProductImageUrl } from "@/lib/product-images";
 
 interface CartLine {
   key: string;
@@ -718,11 +719,20 @@ export default function PosBillingPage() {
                         {p.stockQuantity ?? 0} {p.unit}
                       </span>
                     </div>
-                    <div className="mt-1.5 line-clamp-2 text-xs font-bold text-slate-900">
-                      {p.name}
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-slate-500">
-                      MRP {formatINR(p.mrpPaise)} · GST {p.gstRatePercent}%
+                    <div className="mt-1.5 flex items-center gap-2">
+                      <img
+                        src={getProductImageUrl(p)}
+                        alt={p.name}
+                        className="h-10 w-10 shrink-0 rounded-lg border border-slate-200 bg-[#F4F7F4] object-contain p-0.5"
+                      />
+                      <div className="min-w-0">
+                        <div className="line-clamp-2 text-xs font-bold text-slate-900">
+                          {p.name}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          MRP {formatINR(p.mrpPaise)} · GST {p.gstRatePercent}%
+                        </div>
+                      </div>
                     </div>
                   </div>
 
@@ -1269,6 +1279,10 @@ export default function PosBillingPage() {
           sale={receiptSale}
           business={business}
           branch={activeBranch}
+          invoiceType="sale"
+          defaultEmail={
+            customers.find((c) => c.id === receiptSale.customerId)?.email || ""
+          }
           onClose={() => setReceiptSale(null)}
         />
       )}

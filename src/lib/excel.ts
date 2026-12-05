@@ -1,8 +1,10 @@
-import * as XLSX from "xlsx";
 import type { Product, ProductUnit } from "@/types/domain";
 import { rupeesToPaise } from "@/lib/money";
 
-export function exportProductsToExcel(products: Array<Product & { stockQuantity?: number }>): void {
+export async function exportProductsToExcel(
+  products: Array<Product & { stockQuantity?: number }>
+): Promise<void> {
+  const XLSX = await import("xlsx");
   const rows = products.map((p) => ({
     Name: p.name,
     SKU: p.sku,
@@ -27,7 +29,8 @@ export function exportProductsToExcel(products: Array<Product & { stockQuantity?
   XLSX.writeFile(wb, `kiranapro-products-${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
-export function downloadSampleProductTemplate(): void {
+export async function downloadSampleProductTemplate(): Promise<void> {
+  const XLSX = await import("xlsx");
   const sample = [
     {
       Name: "India Gate Basmati Rice (5 kg)",
@@ -78,6 +81,7 @@ export async function parseExcelProducts(
     openingStock: number;
   }>
 > {
+  const XLSX = await import("xlsx");
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: "array" });
   const sheet = wb.Sheets[wb.SheetNames[0]];

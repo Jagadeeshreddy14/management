@@ -52,7 +52,16 @@ export const useAppStore = create<AppSessionState>((set, get) => ({
       const branches: StoreBranch[] = data.branches ?? [];
       const savedStore =
         typeof window !== "undefined" ? localStorage.getItem("kirana_active_store") : null;
-      const validSaved = branches.some((b) => b.id === savedStore) ? savedStore : null;
+      const u = data.user;
+      const canUseSaved =
+        savedStore &&
+        u &&
+        branches.some((b) => b.id === savedStore && b.isActive) &&
+        (u.role === "shop_owner" ||
+          u.role === "super_admin" ||
+          u.role === "customer" ||
+          u.storeIds?.includes(savedStore));
+      const validSaved = canUseSaved ? savedStore : null;
       const fallbackStore = data.user?.defaultStoreId || branches[0]?.id || "";
       set({
         user: data.user ?? null,

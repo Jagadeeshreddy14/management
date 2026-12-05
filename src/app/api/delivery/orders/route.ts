@@ -56,7 +56,9 @@ export async function GET() {
       )
       .map(toSafeUser);
 
-    return NextResponse.json({ orders, riders });
+    const stores = state.stores.filter((s) => s.businessId === user.businessId);
+
+    return NextResponse.json({ orders, riders, stores });
   } catch (err) {
     return handleApiError(err);
   }

@@ -1,6 +1,12 @@
 @import "tailwindcss";
 @import "leaflet/dist/leaflet.css";
 
+/* Keep Leaflet internal panes (z-index 400-1000) isolated inside their map container so modals & headers always stay above */
+.leaflet-container {
+  z-index: 0 !important;
+  isolation: isolate;
+}
+
 :root {
   --bg-page: #f8fafc;
   --bg-card: #ffffff;
