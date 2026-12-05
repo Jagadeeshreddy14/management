@@ -135,8 +135,17 @@ export function RiderNavigationMap({ order, store }: RiderNavigationMapProps) {
 
     init();
 
+    let ro: ResizeObserver | null = null;
+    if (mapContainerRef.current && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => {
+        mapRef.current?.invalidateSize();
+      });
+      ro.observe(mapContainerRef.current);
+    }
+
     return () => {
       cancelled = true;
+      ro?.disconnect();
     };
   }, [startLat, startLon, endLat, endLon, order.deliveryAddress, order.liveLocation, store?.name]);
 
@@ -198,7 +207,7 @@ export function RiderNavigationMap({ order, store }: RiderNavigationMapProps) {
 
       {/* Map + Turn-by-Turn Steps Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12">
-        <div className="h-64 bg-slate-100 lg:col-span-7 lg:h-72">
+        <div className="relative z-0 h-64 overflow-hidden bg-slate-100 lg:col-span-7 lg:h-72">
           <div ref={mapContainerRef} className="h-full w-full" />
         </div>
 

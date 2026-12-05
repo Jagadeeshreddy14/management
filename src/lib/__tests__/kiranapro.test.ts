@@ -9,6 +9,7 @@ import {
   createOnlineDeliveryOrderInState,
   createSaleInState,
   createStoreBranchInState,
+  deleteStoreBranchInState,
   manageBranchZipcodeInState,
   processReturnInState,
   registerUserAccount,
@@ -22,8 +23,14 @@ import {
 } from "@/lib/server/store-engine";
 import { canAccessRoute, getDefaultRouteForRole } from "@/lib/rbac";
 import { deliveryOrderToInvoiceSale } from "@/lib/invoice";
-import { sendInvoiceEmail } from "@/lib/server/email";
+import { sendInvoiceEmail, sendOrderMilestoneEmail } from "@/lib/server/email";
 import { getCategoryImageUrl, getProductImageUrl } from "@/lib/product-images";
+import { generateQrMatrix } from "@/lib/qr";
+import { buildCustomerWhatsAppAlertUrl } from "@/lib/notifications";
+import {
+  signPaymentProofToken,
+  verifyRazorpayPaymentSignature,
+} from "@/lib/server/payments";
 
 describe("KiranaPro GST & Precision Money Calculations", () => {
   it("computes tax-inclusive CGST/SGST accurately in integer paise", () => {
@@ -519,6 +526,22 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
         }),
       /Minimum order amount/
     );
+
+    // Primary store cannot be deleted, while secondary branch PT003 deletes cleanly with its inventory
+    assert.throws(
+      () => deleteStoreBranchInState(state, owner, "store_indiranagar"),
+      /Primary main store cannot be deleted/
+    );
+    const deleted = deleteStoreBranchInState(state, owner, created.id);
+    assert.equal(deleted.code, "PT003");
+    assert.equal(
+      state.stores.some((s) => s.id === created.id),
+      false
+    );
+    assert.equal(
+      state.inventory.filter((i) => i.storeId === created.id).length,
+      0
+    );
   });
 
   it("converts delivery order to GST invoice and renders local_preview email", async () => {
@@ -675,5 +698,118 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
       getProductImageUrl({ name: "Custom Masala Noodles Pack", categoryName: "Snacks" }),
       "/images/products/noodles.jpg"
     );
+  });
+
+  it("verifies UPI QR generation, Razorpay/payment proof enforcement, milestone emails, and /scan RBAC", async () => {
+    const matrix = generateQrMatrix(
+      "upi://pay?pa=shreelakshmi@upi&pn=Pavan+Traders&am=510.00&cu=INR&tr=PT12345"
+    );
+    assert.equal(matrix.length, matrix[0].length);
+    assert.ok(matrix.length >= 21);
+    // Verify 7x7 finder pattern top-left dark border and center 3x3
+    assert.equal(matrix[0][0], true);
+    assert.equal(matrix[1][1], false);
+    assert.equal(matrix[3][3], true);
+
+    const sig = crypto
+      .createHmac("sha256", "rzp_secret_test")
+      .update("order_123|pay_456")
+      .digest("hex");
+    assert.equal(
+      verifyRazorpayPaymentSignature({
+        orderId: "order_123",
+        paymentId: "pay_456",
+        signature: sig,
+        secret: "rzp_secret_test",
+      }),
+      true
+    );
+
+    const state = createSeedDatabaseState();
+    const customerRaw = state.users.find((u) => u.role === "customer");
+    const riderRaw = state.users.find((u) => u.role === "delivery_person");
+    const ownerRaw = state.users.find((u) => u.role === "shop_owner");
+    assert.ok(customerRaw && riderRaw && ownerRaw);
+    const customer = toSafeUser(customerRaw);
+    const rider = toSafeUser(riderRaw);
+    const owner = toSafeUser(ownerRaw);
+    const business = state.businesses[0];
+    const branch = state.stores.find((s) => s.id === "store_indiranagar")!;
+
+    assert.throws(
+      () =>
+        createOnlineDeliveryOrderInState(state, customer, {
+          storeId: branch.id,
+          deliveryAddress: "14, 7th Cross, Indiranagar",
+          deliveryZipcode: "560038",
+          paymentMethod: "prepaid_online",
+          items: [{ productId: "prod_aashirvaad_5kg", quantity: 1 }],
+        }),
+      /Complete online payment/
+    );
+
+    const proofToken = signPaymentProofToken({
+      businessId: customer.businessId,
+      userId: customer.id,
+      amountPaise: 28500, // 26500 item + 2000 delivery
+      provider: "upi_qr",
+      paymentOrderId: "PT998877",
+      transactionId: "UTR4321987654",
+    });
+
+    const paidOrder = createOnlineDeliveryOrderInState(state, customer, {
+      storeId: branch.id,
+      deliveryAddress: "14, 7th Cross, Indiranagar",
+      deliveryZipcode: "560038",
+      paymentMethod: "prepaid_online",
+      onlinePayment: {
+        provider: "upi_qr",
+        paymentOrderId: "PT998877",
+        transactionId: "UTR4321987654",
+        proofToken,
+      },
+      items: [{ productId: "prod_aashirvaad_5kg", quantity: 1 }],
+    });
+    assert.equal(paidOrder.paymentCollected, true);
+    assert.equal(paidOrder.paymentTransactionId, "UTR4321987654");
+
+    const invoiceSale = deliveryOrderToInvoiceSale(paidOrder, business, state.products, branch);
+    assert.ok(invoiceSale.payments[0].reference?.includes("UTR4321987654"));
+
+    updateDeliveryOrderInState(state, owner, {
+      orderId: paidOrder.id,
+      action: "assign",
+      deliveryPersonId: rider.id,
+    });
+    const outOrder = updateDeliveryOrderInState(state, rider, {
+      orderId: paidOrder.id,
+      action: "advance",
+      nextStatus: "out_for_delivery",
+    });
+    const waUrl = buildCustomerWhatsAppAlertUrl(outOrder, business.name, branch.name);
+    assert.ok(waUrl.includes(encodeURIComponent(paidOrder.deliveryOtp)));
+
+    const prevResend = process.env.RESEND_API_KEY;
+    const prevBrevo = process.env.BREVO_API_KEY;
+    delete process.env.RESEND_API_KEY;
+    delete process.env.BREVO_API_KEY;
+    try {
+      const milestoneMail = await sendOrderMilestoneEmail({
+        toEmail: "customer@example.com",
+        order: outOrder,
+        business,
+        branch,
+        productsCatalog: state.products,
+      });
+      assert.equal(milestoneMail.provider, "local_preview");
+      assert.ok(milestoneMail.html.includes(paidOrder.deliveryOtp));
+    } finally {
+      if (prevResend !== undefined) process.env.RESEND_API_KEY = prevResend;
+      if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
+    }
+
+    assert.equal(canAccessRoute("cashier", "/scan"), true);
+    assert.equal(canAccessRoute("shop_owner", "/scan"), true);
+    assert.equal(canAccessRoute("customer", "/scan"), false);
   });
 });

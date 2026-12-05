@@ -29,6 +29,14 @@ const placeOrderSchema = z.object({
   couponCode: z.string().max(32).optional(),
   invoiceEmail: z.string().email("Valid invoice email required").optional(),
   paymentMethod: z.enum(["cod", "upi_on_delivery", "prepaid_online"]),
+  onlinePayment: z
+    .object({
+      provider: z.enum(["razorpay", "upi_qr"]),
+      paymentOrderId: z.string().optional(),
+      transactionId: z.string().min(4),
+      proofToken: z.string().min(10),
+    })
+    .optional(),
   items: z
     .array(
       z.object({

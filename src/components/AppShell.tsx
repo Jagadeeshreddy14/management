@@ -21,6 +21,7 @@ import {
   Download,
   Truck,
   ShoppingBag,
+  ScanBarcode,
 } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
 import {
@@ -41,6 +42,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard, permission: "dashboard:view" },
   { href: "/pos", label: "POS Billing", icon: ShoppingCart, permission: "pos:bill" },
+  { href: "/scan", label: "Express Scan", icon: ScanBarcode, permission: "pos:bill" },
   { href: "/pos/returns", label: "Returns", icon: RotateCcw, permission: "pos:return" },
   { href: "/products", label: "Products", icon: Package, permission: "products:view" },
   { href: "/inventory", label: "Inventory", icon: Boxes, permission: "inventory:view" },
@@ -153,8 +155,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   };
 
-  // Dedicated clean wrapper for Customer role (Pavan Traders responsive storefront renders its own mobile/desktop navigation)
-  if (user.role === "customer") {
+  // Dedicated clean wrapper for Customer Storefront & Standalone Express Scanner Website
+  if (user.role === "customer" || pathname.startsWith("/scan")) {
     return (
       <div className="min-h-screen bg-[#F4F7F4] text-[#202820]">
         {children}

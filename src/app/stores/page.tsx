@@ -12,6 +12,7 @@ import {
   PauseCircle,
   X,
   Map as MapIcon,
+  Trash2,
 } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
 import { formatINR, rupeesToPaise } from "@/lib/money";
@@ -31,6 +32,7 @@ export default function StoresManagementPage() {
   });
   const [message, setMessage] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [deletingStoreId, setDeletingStoreId] = useState<string | null>(null);
 
   // Create modal state
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -206,6 +208,33 @@ export default function StoresManagementPage() {
     }
     setMessage(`Updated status for ${store.name}.`);
     await Promise.all([loadStores(), refreshSession()]);
+  };
+
+  const handleDeleteStore = async (store: StoreBranch) => {
+    if (
+      !window.confirm(
+        `Delete store "${store.name}" (${store.code})? This will remove its branch inventory and cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    setDeletingStoreId(store.id);
+    setMessage("");
+    setErrorMsg("");
+    try {
+      const res = await fetch(`/api/v1/stores/${store.id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || "Failed to delete store");
+        return;
+      }
+      setMessage(`Deleted store "${store.name}" (${store.code}).`);
+      await Promise.all([loadStores(), refreshSession()]);
+    } finally {
+      setDeletingStoreId(null);
+    }
   };
 
   return (
@@ -390,6 +419,18 @@ export default function StoresManagementPage() {
                     <Power className="h-3.5 w-3.5" />
                     {s.isActive ? "Deactivate" : "Activate"}
                   </button>
+
+                  {!s.isPrimary && (
+                    <button
+                      type="button"
+                      disabled={deletingStoreId === s.id}
+                      onClick={() => handleDeleteStore(s)}
+                      className="inline-flex items-center gap-1 rounded-[8px] border border-rose-300 bg-rose-50 px-2.5 py-1.5 font-semibold text-rose-700 hover:bg-rose-600 hover:text-white disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {deletingStoreId === s.id ? "Deleting…" : "Delete"}
+                    </button>
+                  )}
                 </div>
 
                 <button
@@ -407,7 +448,7 @@ export default function StoresManagementPage() {
 
       {/* Create Store Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/50 p-3">
+        <div className="fixed inset-0 z-[1500] flex items-center justify-center bg-black/50 p-3">
           <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-[14px] bg-white p-5 shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h2 className="text-base font-bold text-[#202820]">
@@ -578,7 +619,7 @@ export default function StoresManagementPage() {
 
       {/* Edit Store & Delivery Settings Modal */}
       {editingStore && (
-        <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/50 p-3">
+        <div className="fixed inset-0 z-[1500] flex items-center justify-center bg-black/50 p-3">
           <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-[14px] bg-white p-5 shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h2 className="text-base font-bold text-[#202820]">

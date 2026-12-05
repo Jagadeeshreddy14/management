@@ -98,9 +98,14 @@ export function deliveryOrderToInvoiceSale(
             ? "upi"
             : "cash",
         amountPaise: order.grandTotalPaise,
-        reference: order.couponCode ? `Coupon ${order.couponCode}` : undefined,
+        reference: [
+          order.paymentTransactionId ? `Txn ${order.paymentTransactionId}` : "",
+          order.couponCode ? `Coupon ${order.couponCode}` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ") || undefined,
         status: order.paymentCollected ? "success" : "pending",
-        paidAt: order.createdAt,
+        paidAt: order.paidAt || order.createdAt,
       },
     ],
     paidAmountPaise: order.paymentCollected ? order.grandTotalPaise : 0,

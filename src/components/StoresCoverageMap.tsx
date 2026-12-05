@@ -86,8 +86,17 @@ export function StoresCoverageMap({ stores }: { stores: StoreBranch[] }) {
 
     init();
 
+    let ro: ResizeObserver | null = null;
+    if (containerRef.current && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => {
+        mapRef.current?.invalidateSize();
+      });
+      ro.observe(containerRef.current);
+    }
+
     return () => {
       cancelled = true;
+      ro?.disconnect();
     };
   }, [stores]);
 
@@ -101,7 +110,7 @@ export function StoresCoverageMap({ stores }: { stores: StoreBranch[] }) {
   }, []);
 
   return (
-    <div className="overflow-hidden rounded-[12px] border border-slate-200 bg-white">
+    <div className="relative z-0 overflow-hidden rounded-[12px] border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5 text-xs">
         <span className="font-bold text-[#202820]">
           Store Locations &amp; Delivery Radius Coverage
@@ -118,7 +127,7 @@ export function StoresCoverageMap({ stores }: { stores: StoreBranch[] }) {
           </span>
         </div>
       </div>
-      <div ref={containerRef} className="h-72 w-full bg-[#F4F7F4]" />
+      <div ref={containerRef} className="relative z-0 h-72 w-full overflow-hidden bg-[#F4F7F4]" />
     </div>
   );
 }

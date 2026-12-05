@@ -156,8 +156,17 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
 
     init();
 
+    let ro: ResizeObserver | null = null;
+    if (mapContainerRef.current && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => {
+        mapRef.current?.invalidateSize();
+      });
+      ro.observe(mapContainerRef.current);
+    }
+
     return () => {
       cancelled = true;
+      ro?.disconnect();
     };
   }, [
     storeLat,
@@ -220,10 +229,10 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
 
       {/* Map + Stepper */}
       <div className="grid grid-cols-1 lg:grid-cols-12">
-        <div className="relative h-64 bg-[#F4F7F4] lg:col-span-7 lg:h-72">
+        <div className="relative z-0 h-64 overflow-hidden bg-[#F4F7F4] lg:col-span-7 lg:h-72">
           <div ref={mapContainerRef} className="h-full w-full" />
           {order.liveLocation && (
-            <div className="pointer-events-none absolute top-2 left-2 z-[400] flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-[#168447] shadow-xs">
+            <div className="pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-[#168447] shadow-xs">
               <span className="h-2 w-2 animate-pulse rounded-full bg-[#168447]" />
               Live GPS · {new Date(order.liveLocation.updatedAt).toLocaleTimeString("en-IN")}
             </div>

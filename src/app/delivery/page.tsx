@@ -12,10 +12,12 @@ import {
   KeyRound,
   LocateFixed,
   Map as MapIcon,
+  MessageCircle,
 } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
 import { formatINR } from "@/lib/money";
 import { hasPermission } from "@/lib/rbac";
+import { buildCustomerWhatsAppAlertUrl } from "@/lib/notifications";
 import type { DeliveryOrder, SafeUser, StoreBranch } from "@/types/domain";
 import { LiveDeliveryMapModal } from "@/components/LiveDeliveryMapModal";
 import { RiderNavigationMap } from "@/components/RiderNavigationMap";
@@ -130,8 +132,14 @@ export default function DeliveryPortalPage() {
     if (payload.action === "accept" && isRider) {
       startLiveSharing(payload.orderId);
     }
+    const baseMsg = `Order ${data.order.orderNumber} updated to "${data.order.status.replace(
+      /_/g,
+      " "
+    )}".`;
     setMessage(
-      `Order ${data.order.orderNumber} updated to "${data.order.status.replace(/_/g, " ")}".`
+      data.emailNotification?.message
+        ? `${baseMsg} ${data.emailNotification.message}`
+        : baseMsg
     );
     await loadDeliveryOrders();
   };
@@ -248,7 +256,11 @@ export default function DeliveryPortalPage() {
                         }`}
                       >
                         {ord.paymentCollected
-                          ? "Paid"
+                          ? `Paid${
+                              ord.paymentTransactionId
+                                ? ` · ${ord.paymentTransactionId}`
+                                : ""
+                            }`
                           : `Collect ${ord.paymentMethod.replace(/_/g, " ")}`}
                       </span>
                     </div>
@@ -305,6 +317,19 @@ export default function DeliveryPortalPage() {
                           <MapIcon className="h-3 w-3 text-teal-700" /> View Map
                         </button>
                       )}
+
+                      <a
+                        href={buildCustomerWhatsAppAlertUrl(
+                          ord,
+                          "Pavan Traders",
+                          stores.find((s) => s.id === ord.storeId)?.name
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        <MessageCircle className="h-3 w-3" /> WhatsApp Alert
+                      </a>
 
                       {isRider && isActiveTrip && (
                         <button

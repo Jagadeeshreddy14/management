@@ -20,6 +20,7 @@ import type { DatabaseState } from "@/lib/server/seed";
 import { calculateBillTotals, calculateLineAmounts } from "@/lib/money";
 import { HttpError, hashPassword, toSafeUser, verifyPassword } from "@/lib/server/auth";
 import { getRoleLabel, hasPermission } from "@/lib/rbac";
+import { verifyPaymentProofToken } from "@/lib/server/payments";
 
 function uid(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
@@ -1172,20 +1173,16 @@ export function processReturnInState(
   return returnRecord;
 }
 
-export function createOnlineDeliveryOrderInState(
+export function calculateOnlineOrderQuoteInState(
   state: DatabaseState,
   user: SafeUser,
   input: {
     storeId: string;
-    deliveryAddress: string;
     deliveryZipcode: string;
-    customerLocation?: { latitude: number; longitude: number };
-    deliveryInstructions?: string;
     couponCode?: string;
-    paymentMethod: "cod" | "upi_on_delivery" | "prepaid_online";
     items: Array<{ productId: string; quantity: number }>;
   }
-): DeliveryOrder {
+) {
   const store = state.stores.find(
     (s) => s.id === input.storeId && s.businessId === user.businessId && s.isActive
   );
@@ -1215,8 +1212,11 @@ export function createOnlineDeliveryOrderInState(
     );
   }
 
-  const now = new Date().toISOString();
-  const orderItems: DeliveryOrder["items"] = [];
+  const pricedItems: Array<{
+    product: Product;
+    quantity: number;
+    lineTotalPaise: number;
+  }> = [];
   let subtotalPaise = 0;
 
   for (const reqItem of input.items) {
@@ -1237,34 +1237,9 @@ export function createOnlineDeliveryOrderInState(
       );
     }
 
-    inv.quantity -= reqItem.quantity;
-    inv.updatedAt = now;
-
-    const lineTotal = product.sellingPricePaise * reqItem.quantity;
-    subtotalPaise += lineTotal;
-
-    orderItems.push({
-      productId: product.id,
-      productName: product.name,
-      unit: product.unit,
-      quantity: reqItem.quantity,
-      unitPricePaise: product.sellingPricePaise,
-      lineTotalPaise: lineTotal,
-    });
-
-    state.movements.unshift({
-      id: uid("mov"),
-      businessId: user.businessId,
-      storeId: store.id,
-      productId: product.id,
-      productName: product.name,
-      movementType: "sale",
-      quantityDelta: -reqItem.quantity,
-      balanceAfter: inv.quantity,
-      reason: `Online order placed by ${user.name}`,
-      performedBy: user.name,
-      createdAt: now,
-    });
+    const lineTotalPaise = product.sellingPricePaise * reqItem.quantity;
+    subtotalPaise += lineTotalPaise;
+    pricedItems.push({ product, quantity: reqItem.quantity, lineTotalPaise });
   }
 
   const cleanCoupon = (input.couponCode || "").trim().toUpperCase();
@@ -1299,8 +1274,103 @@ export function createOnlineDeliveryOrderInState(
   const freeAbove = store.deliverySettings?.freeDeliveryAbovePaise ?? 50000;
   const deliveryChargePaise = netSubtotalPaise >= freeAbove ? 0 : baseZipCharge;
   const grandTotalPaise = netSubtotalPaise + deliveryChargePaise;
+
+  return {
+    store,
+    cleanZip,
+    pricedItems,
+    subtotalPaise,
+    discountPaise,
+    appliedCoupon,
+    deliveryChargePaise,
+    grandTotalPaise,
+  };
+}
+
+export function createOnlineDeliveryOrderInState(
+  state: DatabaseState,
+  user: SafeUser,
+  input: {
+    storeId: string;
+    deliveryAddress: string;
+    deliveryZipcode: string;
+    customerLocation?: { latitude: number; longitude: number };
+    deliveryInstructions?: string;
+    couponCode?: string;
+    paymentMethod: "cod" | "upi_on_delivery" | "prepaid_online";
+    onlinePayment?: {
+      provider: "razorpay" | "upi_qr";
+      paymentOrderId?: string;
+      transactionId: string;
+      proofToken: string;
+    };
+    items: Array<{ productId: string; quantity: number }>;
+  }
+): DeliveryOrder {
+  const quote = calculateOnlineOrderQuoteInState(state, user, input);
+  const {
+    store,
+    cleanZip,
+    pricedItems,
+    subtotalPaise,
+    discountPaise,
+    appliedCoupon,
+    deliveryChargePaise,
+    grandTotalPaise,
+  } = quote;
+
+  if (input.paymentMethod === "prepaid_online") {
+    if (!input.onlinePayment) {
+      throw new HttpError(400, "Complete online payment (Razorpay or UPI QR) before placing order");
+    }
+    const validProof = verifyPaymentProofToken(input.onlinePayment.proofToken, {
+      businessId: user.businessId,
+      userId: user.id,
+      amountPaise: grandTotalPaise,
+      provider: input.onlinePayment.provider,
+      paymentOrderId: input.onlinePayment.paymentOrderId,
+      transactionId: input.onlinePayment.transactionId,
+    });
+    if (!validProof) {
+      throw new HttpError(400, "Online payment verification failed or expired. Please retry payment.");
+    }
+  }
+
+  const now = new Date().toISOString();
+  const orderItems: DeliveryOrder["items"] = [];
+
+  for (const { product, quantity, lineTotalPaise } of pricedItems) {
+    const inv = getOrCreateInventoryRecord(state, user.businessId, store.id, product.id);
+    inv.quantity -= quantity;
+    inv.updatedAt = now;
+
+    orderItems.push({
+      productId: product.id,
+      productName: product.name,
+      unit: product.unit,
+      quantity,
+      unitPricePaise: product.sellingPricePaise,
+      lineTotalPaise,
+    });
+
+    state.movements.unshift({
+      id: uid("mov"),
+      businessId: user.businessId,
+      storeId: store.id,
+      productId: product.id,
+      productName: product.name,
+      movementType: "sale",
+      quantityDelta: -quantity,
+      balanceAfter: inv.quantity,
+      reason: `Online order placed by ${user.name}`,
+      performedBy: user.name,
+      createdAt: now,
+    });
+  }
+
   const otp = String(crypto.randomInt(1000, 10000));
   const seq = 500 + state.deliveryOrders.length + 1;
+  const isPaidOnline = input.paymentMethod === "prepaid_online" && Boolean(input.onlinePayment);
 
   const order: DeliveryOrder = {
     id: uid("ord"),
@@ -1321,7 +1391,12 @@ export function createOnlineDeliveryOrderInState(
     deliveryChargePaise,
     grandTotalPaise,
     paymentMethod: input.paymentMethod,
-    paymentCollected: input.paymentMethod === "prepaid_online",
+    paymentCollected: isPaidOnline,
+    collectedMethod: isPaidOnline ? "upi" : undefined,
+    paymentProvider: isPaidOnline ? input.onlinePayment?.provider : undefined,
+    paymentOrderId: isPaidOnline ? input.onlinePayment?.paymentOrderId : undefined,
+    paymentTransactionId: isPaidOnline ? input.onlinePayment?.transactionId : undefined,
+    paidAt: isPaidOnline ? now : undefined,
     deliveryOtp: otp,
     otpVerified: false,
     status: "placed",
@@ -1329,7 +1404,9 @@ export function createOnlineDeliveryOrderInState(
     statusHistory: [
       {
         status: "placed",
-        note: `Order placed for zipcode ${cleanZip}`,
+        note: isPaidOnline
+          ? `Order placed & paid (${input.onlinePayment?.transactionId}) for zipcode ${cleanZip}`
+          : `Order placed for zipcode ${cleanZip}`,
         updatedBy: user.name,
         timestamp: now,
       },
@@ -1696,6 +1773,74 @@ export function toggleStoreBranchStatusInState(
     entityId: branch.id,
     details: `${branch.code} status -> active:${branch.isActive}, acceptsOrders:${branch.acceptsOrders}`,
   });
+  return branch;
+}
+
+export function deleteStoreBranchInState(
+  state: DatabaseState,
+  user: SafeUser,
+  storeId: string
+): StoreBranch {
+  if (!hasPermission(user.role, "settings:manage")) {
+    throw new HttpError(403, "Only shop owner or admin can delete stores");
+  }
+  const businessStores = state.stores.filter((s) => s.businessId === user.businessId);
+  const branch = businessStores.find((s) => s.id === storeId);
+  if (!branch) throw new HttpError(404, "Store branch not found");
+  if (businessStores.length <= 1) {
+    throw new HttpError(400, "Cannot delete the only remaining store");
+  }
+  if (branch.isPrimary) {
+    throw new HttpError(400, "Primary main store cannot be deleted; pause or deactivate it instead");
+  }
+
+  const hasActiveOrders = state.deliveryOrders.some(
+    (o) =>
+      o.businessId === user.businessId &&
+      o.storeId === storeId &&
+      o.status !== "delivered" &&
+      o.status !== "cancelled"
+  );
+  if (hasActiveOrders) {
+    throw new HttpError(
+      409,
+      "Cannot delete store while active delivery orders are in progress"
+    );
+  }
+
+  state.stores = state.stores.filter(
+    (s) => !(s.id === storeId && s.businessId === user.businessId)
+  );
+  state.inventory = state.inventory.filter(
+    (i) => !(i.storeId === storeId && i.businessId === user.businessId)
+  );
+  state.batches = state.batches.filter(
+    (b) => !(b.storeId === storeId && b.businessId === user.businessId)
+  );
+
+  const fallbackStoreId =
+    state.stores.find((s) => s.businessId === user.businessId && s.isPrimary)?.id ??
+    state.stores.find((s) => s.businessId === user.businessId)?.id ??
+    "";
+
+  for (const u of state.users) {
+    if (u.businessId !== user.businessId) continue;
+    u.storeIds = u.storeIds.filter((id) => id !== storeId);
+    if (u.defaultStoreId === storeId && fallbackStoreId) {
+      u.defaultStoreId = fallbackStoreId;
+    }
+  }
+
+  appendAudit(state, {
+    businessId: user.businessId,
+    storeId: fallbackStoreId || storeId,
+    user,
+    action: "STORE_DELETED",
+    entity: "store",
+    entityId: branch.id,
+    details: `Deleted store branch ${branch.name} (${branch.code})`,
+  });
+
   return branch;
 }
 

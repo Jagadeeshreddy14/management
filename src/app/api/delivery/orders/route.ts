@@ -4,6 +4,7 @@ import { getDatabaseState, mutateDatabaseState } from "@/lib/server/repository";
 import { assertAuthorized, toSafeUser } from "@/lib/server/auth";
 import { getCurrentUserFromSession, handleApiError } from "@/lib/server/api-helpers";
 import { updateDeliveryOrderInState } from "@/lib/server/store-engine";
+import { sendOrderMilestoneEmail } from "@/lib/server/email";
 
 const deliveryActionSchema = z.object({
   orderId: z.string().min(1),
@@ -69,15 +70,58 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json();
     const parsed = deliveryActionSchema.parse(body);
 
-    const updated = await mutateDatabaseState(async (state) => {
+    const outcome = await mutateDatabaseState(async (state) => {
       const user = assertAuthorized(
         await getCurrentUserFromSession(state),
         "delivery:view"
       );
-      return updateDeliveryOrderInState(state, user, parsed);
+      const order = updateDeliveryOrderInState(state, user, parsed);
+      const customerUser = state.users.find((u) => u.id === order.customerId);
+      const business = state.businesses.find((b) => b.id === user.businessId);
+      const branch = state.stores.find((s) => s.id === order.storeId);
+      return {
+        order,
+        customerEmail: customerUser?.email,
+        business,
+        branch,
+        products: state.products,
+      };
     });
 
-    return NextResponse.json({ order: updated });
+    let emailNotification:
+      | { sent: boolean; provider: string; toEmail: string; message: string }
+      | undefined;
+
+    if (outcome.customerEmail && outcome.business) {
+      try {
+        const res = await sendOrderMilestoneEmail({
+          toEmail: outcome.customerEmail,
+          order: outcome.order,
+          business: outcome.business,
+          branch: outcome.branch,
+          productsCatalog: outcome.products,
+        });
+        emailNotification = {
+          sent: res.sent,
+          provider: res.provider,
+          toEmail: res.toEmail,
+          message: res.message,
+        };
+      } catch (emailErr) {
+        const errText = emailErr instanceof Error ? emailErr.message : String(emailErr);
+        emailNotification = {
+          sent: false,
+          provider: "error",
+          toEmail: outcome.customerEmail,
+          message: `Milestone email skipped (${outcome.customerEmail}): ${errText}`,
+        };
+      }
+    }
+
+    return NextResponse.json({
+      order: outcome.order,
+      emailNotification,
+    });
   } catch (err) {
     return handleApiError(err);
   }

@@ -1,5 +1,7 @@
 import { formatINR } from "@/lib/money";
-import type { Business, SaleRecord, StoreBranch } from "@/types/domain";
+import { describeOrderMilestone } from "@/lib/notifications";
+import { deliveryOrderToInvoiceSale } from "@/lib/invoice";
+import type { Business, DeliveryOrder, Product, SaleRecord, StoreBranch } from "@/types/domain";
 
 export interface EmailDispatchResult {
   sent: boolean;
@@ -305,4 +307,140 @@ export async function sendInvoiceEmail(params: {
   }
 
   throw new Error(errors.join(" | "));
+}
+
+async function dispatchHtmlEmail(params: {
+  toEmail: string;
+  subject: string;
+  html: string;
+  businessName: string;
+}): Promise<EmailDispatchResult> {
+  const configuredFrom = process.env.EMAIL_FROM?.trim();
+  const configuredFromAddr = configuredFrom ? extractEmailAddress(configuredFrom) : "";
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  const brevoKey = process.env.BREVO_API_KEY?.trim();
+
+  if (!resendKey && !brevoKey) {
+    return {
+      sent: true,
+      provider: "local_preview",
+      toEmail: params.toEmail,
+      subject: params.subject,
+      html: params.html,
+      message: `Notification email prepared for ${params.toEmail} (local preview).`,
+    };
+  }
+
+  const preferBrevoFirst =
+    Boolean(brevoKey) && Boolean(configuredFromAddr) && isFreeWebmailDomain(configuredFromAddr);
+
+  const attempts: Array<() => Promise<EmailDispatchResult>> = [];
+  if (preferBrevoFirst && brevoKey) {
+    attempts.push(() =>
+      sendViaBrevo({
+        apiKey: brevoKey,
+        from: configuredFrom || `${params.businessName} <billing@pavantraders.in>`,
+        businessName: params.businessName,
+        toEmail: params.toEmail,
+        subject: params.subject,
+        html: params.html,
+      })
+    );
+  }
+  if (resendKey) {
+    attempts.push(() =>
+      sendViaResend({
+        apiKey: resendKey,
+        from: configuredFrom || `${params.businessName} <onboarding@resend.dev>`,
+        businessName: params.businessName,
+        toEmail: params.toEmail,
+        subject: params.subject,
+        html: params.html,
+      })
+    );
+  }
+  if (!preferBrevoFirst && brevoKey) {
+    attempts.push(() =>
+      sendViaBrevo({
+        apiKey: brevoKey,
+        from: configuredFrom || `${params.businessName} <billing@pavantraders.in>`,
+        businessName: params.businessName,
+        toEmail: params.toEmail,
+        subject: params.subject,
+        html: params.html,
+      })
+    );
+  }
+
+  const errors: string[] = [];
+  for (const attempt of attempts) {
+    try {
+      return await attempt();
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+  throw new Error(errors.join(" | "));
+}
+
+export async function sendOrderMilestoneEmail(params: {
+  toEmail: string;
+  order: DeliveryOrder;
+  business: Business;
+  branch?: StoreBranch;
+  productsCatalog?: Product[];
+}): Promise<EmailDispatchResult> {
+  if (params.order.status === "delivered") {
+    const finalInvoice = deliveryOrderToInvoiceSale(
+      params.order,
+      params.business,
+      params.productsCatalog ?? [],
+      params.branch
+    );
+    return sendInvoiceEmail({
+      toEmail: params.toEmail,
+      sale: finalInvoice,
+      business: params.business,
+      branch: params.branch,
+    });
+  }
+
+  const milestone = describeOrderMilestone(params.order);
+  const subject = `${milestone.title} — ${params.business.name}`;
+  const html = `<!doctype html>
+<html>
+  <body style="margin:0;padding:24px;background:#F4F7F4;font-family:Arial,Helvetica,sans-serif;color:#202820;">
+    <div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+      <div style="background:#168447;color:#ffffff;padding:18px 24px;">
+        <div style="font-size:17px;font-weight:700;">${params.business.name}</div>
+        ${params.branch ? `<div style="font-size:12px;margin-top:2px;">Branch: ${params.branch.name}</div>` : ""}
+      </div>
+      <div style="padding:20px 24px;">
+        <div style="display:inline-block;padding:4px 10px;border-radius:9999px;background:#F59E0B;color:#202820;font-size:11px;font-weight:700;text-transform:uppercase;">
+          ${params.order.status.replace(/_/g, " ")}
+        </div>
+        <h2 style="margin:12px 0 8px;font-size:18px;color:#202820;">${milestone.title}</h2>
+        <p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#334155;">${milestone.body}</p>
+        <div style="background:#F4F7F4;border-radius:10px;padding:14px;font-size:13px;">
+          <div><strong>Order:</strong> ${params.order.orderNumber}</div>
+          <div><strong>Total Payable:</strong> ${formatINR(params.order.grandTotalPaise)} (${
+            params.order.paymentCollected ? "Paid" : params.order.paymentMethod.replace(/_/g, " ").toUpperCase()
+          })</div>
+          ${
+            params.order.status !== "cancelled"
+              ? `<div style="margin-top:6px;"><strong>4-Digit Delivery OTP:</strong> <span style="font-family:monospace;font-size:16px;font-weight:700;color:#168447;">${params.order.deliveryOtp}</span></div>`
+              : ""
+          }
+        </div>
+      </div>
+    </div>
+  </body>
+</html>`;
+
+  return dispatchHtmlEmail({
+    toEmail: params.toEmail,
+    subject,
+    html,
+    businessName: params.business.name,
+  });
 }
