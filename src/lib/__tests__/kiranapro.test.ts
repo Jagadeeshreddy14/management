@@ -34,7 +34,11 @@ import {
 } from "@/lib/rbac";
 import { adminBootstrapSchema, registerSchema } from "@/lib/validation/schemas";
 import { deliveryOrderToInvoiceSale } from "@/lib/invoice";
-import { sendInvoiceEmail, sendOrderMilestoneEmail } from "@/lib/server/email";
+import {
+  renderInvoiceEmailHtml,
+  sendInvoiceEmail,
+  sendOrderMilestoneEmail,
+} from "@/lib/server/email";
 import { getCategoryImageUrl, getProductImageUrl } from "@/lib/product-images";
 import { generateQrMatrix } from "@/lib/qr";
 import { buildCustomerWhatsAppAlertUrl } from "@/lib/notifications";
@@ -952,12 +956,34 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
       assert.equal(result.sent, false);
       assert.equal(result.provider, "local_preview");
       assert.match(result.message, /Email not sent/);
-      assert.ok(result.html.includes(business.name));
+      const escapedBusinessName = business.name
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+      assert.ok(result.html.includes(escapedBusinessName));
       assert.ok(result.html.includes(invoiceSale.invoiceNumber));
       assert.ok(result.html.includes("Aashirvaad"));
+      assert.ok(result.html.includes('name="viewport"'));
+      assert.ok(result.html.includes("Your items"));
       if (business.gstin) {
         assert.ok(result.html.includes(business.gstin));
       }
+
+      const unsafeHtml = renderInvoiceEmailHtml(
+        {
+          ...invoiceSale,
+          customerName: "<script>alert(1)</script>",
+          items: invoiceSale.items.map((item, index) =>
+            index === 0 ? { ...item, productName: "<script>alert(1)</script>" } : item
+          ),
+        },
+        business,
+        branch
+      );
+      assert.ok(unsafeHtml.includes("&lt;script&gt;"));
+      assert.equal(unsafeHtml.includes("<script>"), false);
     } finally {
       if (prevResend !== undefined) process.env.RESEND_API_KEY = prevResend;
       if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;

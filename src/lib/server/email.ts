@@ -12,6 +12,70 @@ export interface EmailDispatchResult {
   message: string;
 }
 
+function escapeEmailHtml(value: string | number | undefined | null): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderEmailShell(params: {
+  preheader: string;
+  content: string;
+  businessName: string;
+  footerText: string;
+}): string {
+  const businessName = escapeEmailHtml(params.businessName);
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>${businessName}</title>
+  </head>
+  <body style="margin:0;padding:0;background:#f1f5f2;font-family:Arial,Helvetica,sans-serif;color:#17251c;">
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">${escapeEmailHtml(params.preheader)}</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f1f5f2;border-collapse:collapse;">
+      <tr>
+        <td align="center" style="padding:28px 12px;">
+          <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;border-collapse:separate;border-spacing:0;">
+            <tr>
+              <td style="padding:22px 26px;background:#104b32;border-radius:16px 16px 0 0;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                  <tr>
+                    <td width="46" valign="middle">
+                      <div style="width:36px;height:36px;line-height:36px;border-radius:11px;background:#d7f4df;color:#104b32;text-align:center;font-size:20px;font-weight:800;">K</div>
+                    </td>
+                    <td valign="middle">
+                      <div style="color:#ffffff;font-size:17px;font-weight:800;letter-spacing:0.2px;">KiranaPro</div>
+                      <div style="margin-top:3px;color:#c5e6d1;font-size:10px;letter-spacing:1.2px;">GROCERY, MADE SIMPLE</div>
+                    </td>
+                    <td align="right" valign="middle" style="color:#d8f3e1;font-size:11px;">${businessName}</td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:26px;background:#ffffff;border-right:1px solid #e1e9e3;border-left:1px solid #e1e9e3;">
+                ${params.content}
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:18px 24px;background:#f8faf8;border:1px solid #e1e9e3;border-top:0;border-radius:0 0 16px 16px;text-align:center;">
+                <div style="color:#526257;font-size:12px;line-height:1.6;">${escapeEmailHtml(params.footerText)}</div>
+                <div style="margin-top:7px;color:#8a978e;font-size:10px;">Sent with care via KiranaPro</div>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+}
+
 export function renderInvoiceEmailHtml(
   sale: SaleRecord,
   business: Pick<Business, "name" | "gstin" | "address" | "phone" | "receiptFooter" | "upiId">,
@@ -21,91 +85,105 @@ export function renderInvoiceEmailHtml(
     .map(
       (item) => `
       <tr>
-        <td style="padding:8px 6px;border-bottom:1px solid #e2e8f0;">
-          <div style="font-weight:600;color:#202820;">${item.productName}</div>
-          <div style="font-size:11px;color:#64748b;">HSN ${item.hsnCode} · GST ${item.gstRatePercent}%</div>
+        <td style="padding:13px 10px;border-bottom:1px solid #e8eee9;">
+          <div style="font-weight:700;color:#17251c;">${escapeEmailHtml(item.productName)}</div>
+          <div style="margin-top:4px;font-size:11px;color:#718078;">HSN ${escapeEmailHtml(item.hsnCode)} &middot; GST ${escapeEmailHtml(item.gstRatePercent)}%</div>
         </td>
-        <td style="padding:8px 6px;border-bottom:1px solid #e2e8f0;text-align:right;">${item.quantity} ${item.unit}</td>
-        <td style="padding:8px 6px;border-bottom:1px solid #e2e8f0;text-align:right;">${formatINR(item.unitPricePaise)}</td>
-        <td style="padding:8px 6px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:700;">${formatINR(item.lineTotalPaise)}</td>
+        <td style="padding:13px 8px;border-bottom:1px solid #e8eee9;text-align:right;white-space:nowrap;">${escapeEmailHtml(item.quantity)} ${escapeEmailHtml(item.unit)}</td>
+        <td style="padding:13px 8px;border-bottom:1px solid #e8eee9;text-align:right;white-space:nowrap;color:#526257;">${escapeEmailHtml(formatINR(item.unitPricePaise))}</td>
+        <td style="padding:13px 10px;border-bottom:1px solid #e8eee9;text-align:right;white-space:nowrap;font-weight:700;">${escapeEmailHtml(formatINR(item.lineTotalPaise))}</td>
       </tr>`
     )
     .join("");
-
-  return `<!doctype html>
-<html>
-  <body style="margin:0;padding:24px;background:#F4F7F4;font-family:Arial,Helvetica,sans-serif;color:#202820;">
-    <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
-      <div style="background:#168447;color:#ffffff;padding:20px 24px;">
-        <div style="font-size:18px;font-weight:700;">${business.name}</div>
-        ${branch ? `<div style="font-size:12px;margin-top:2px;">Branch: ${branch.name}</div>` : ""}
-        <div style="font-size:11px;margin-top:4px;opacity:0.9;">
-          ${branch?.address || business.address} · Ph: ${branch?.phone || business.phone}
-          ${business.gstin ? ` · GSTIN: ${business.gstin}` : ""}
-        </div>
-      </div>
-
-      <div style="padding:20px 24px;">
-        <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:16px;">
-          <div>
-            <strong>${business.gstin ? "Tax Invoice" : "Bill of Supply"}:</strong> ${sale.invoiceNumber}<br/>
-            <span style="color:#64748b;">Date: ${new Date(sale.createdAt).toLocaleString("en-IN")}</span>
-          </div>
-          <div style="text-align:right;">
-            <strong>Customer:</strong> ${sale.customerName || "Valued Customer"}<br/>
-            ${sale.customerPhone ? `<span style="color:#64748b;">${sale.customerPhone}</span>` : ""}
-          </div>
-        </div>
-
-        <table style="width:100%;border-collapse:collapse;font-size:13px;">
-          <thead>
-            <tr style="background:#F4F7F4;text-align:left;font-size:11px;text-transform:uppercase;color:#475569;">
-              <th style="padding:8px 6px;">Item</th>
-              <th style="padding:8px 6px;text-align:right;">Qty</th>
-              <th style="padding:8px 6px;text-align:right;">Rate</th>
-              <th style="padding:8px 6px;text-align:right;">Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rowsHtml}
-          </tbody>
-        </table>
-
-        <div style="margin-top:16px;padding-top:12px;border-top:1px dashed #cbd5e1;font-size:13px;">
-          <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
-            <span>Subtotal</span><span>${formatINR(sale.subtotalPaise)}</span>
-          </div>
-          ${
-            sale.itemDiscountPaise + sale.billDiscountPaise > 0
-              ? `<div style="display:flex;justify-content:space-between;color:#168447;margin-bottom:4px;"><span>Discounts</span><span>-${formatINR(
-                  sale.itemDiscountPaise + sale.billDiscountPaise
-                )}</span></div>`
-              : ""
-          }
-          <div style="display:flex;justify-content:space-between;color:#64748b;margin-bottom:4px;">
-            <span>Taxable Value</span><span>${formatINR(sale.taxableTotalPaise)}</span>
-          </div>
-          <div style="display:flex;justify-content:space-between;color:#64748b;margin-bottom:4px;">
-            <span>GST (${sale.igstTotalPaise > 0 ? "IGST" : "CGST + SGST"})</span>
-            <span>${formatINR(sale.totalTaxPaise)}</span>
-          </div>
-          ${
-            sale.notes
-              ? `<div style="font-size:12px;color:#475569;margin-bottom:4px;">${sale.notes}</div>`
-              : ""
-          }
-          <div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:2px solid #202820;font-size:16px;font-weight:700;">
-            <span>Total Payable</span><span>${formatINR(sale.grandTotalPaise)}</span>
-          </div>
-        </div>
-
-        <p style="margin-top:18px;font-size:11px;color:#64748b;text-align:center;">
-          ${business.receiptFooter}
-        </p>
-      </div>
+  const documentType = business.gstin ? "Tax Invoice" : "Bill of Supply";
+  const discountTotal = sale.itemDiscountPaise + sale.billDiscountPaise;
+  const storeAddress = branch?.address || business.address;
+  const storePhone = branch?.phone || business.phone;
+  const content = `
+    <div style="padding:18px 20px;background:#f2f8f3;border:1px solid #e0eee2;border-radius:12px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+        <tr>
+          <td valign="top">
+            <div style="color:#168447;font-size:10px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;">${documentType}</div>
+            <div style="margin-top:6px;color:#17251c;font-size:21px;font-weight:800;">Thank you for your order</div>
+            <div style="margin-top:6px;color:#64746a;font-size:12px;">Invoice ${escapeEmailHtml(sale.invoiceNumber)}</div>
+          </td>
+          <td align="right" valign="top" style="padding-left:12px;">
+            <div style="color:#64746a;font-size:10px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;">Total</div>
+            <div style="margin-top:6px;color:#104b32;font-size:19px;font-weight:800;white-space:nowrap;">${escapeEmailHtml(formatINR(sale.grandTotalPaise))}</div>
+          </td>
+        </tr>
+      </table>
     </div>
-  </body>
-</html>`;
+
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:18px 0 20px;">
+      <tr>
+        <td valign="top" style="padding:0 12px 0 0;">
+          <div style="color:#8a978e;font-size:10px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;">Billed to</div>
+          <div style="margin-top:5px;color:#17251c;font-size:13px;font-weight:700;">${escapeEmailHtml(sale.customerName || "Valued Customer")}</div>
+          ${sale.customerPhone ? `<div style="margin-top:3px;color:#64746a;font-size:12px;">${escapeEmailHtml(sale.customerPhone)}</div>` : ""}
+        </td>
+        <td valign="top" style="padding-left:12px;">
+          <div style="color:#8a978e;font-size:10px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;">Order details</div>
+          <div style="margin-top:5px;color:#17251c;font-size:13px;font-weight:700;">${escapeEmailHtml(new Date(sale.createdAt).toLocaleString("en-IN"))}</div>
+          ${branch ? `<div style="margin-top:3px;color:#64746a;font-size:12px;">${escapeEmailHtml(branch.name)}</div>` : ""}
+        </td>
+      </tr>
+    </table>
+
+    <div style="margin:0 0 9px;color:#17251c;font-size:14px;font-weight:800;">Your items</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e4ebe5;border-radius:10px;border-collapse:separate;border-spacing:0;font-size:12px;">
+      <thead>
+        <tr style="background:#f7faf7;color:#718078;font-size:10px;letter-spacing:0.6px;text-transform:uppercase;">
+          <th align="left" style="padding:11px 10px;">Item</th>
+          <th align="right" style="padding:11px 8px;">Qty</th>
+          <th align="right" style="padding:11px 8px;">Rate</th>
+          <th align="right" style="padding:11px 10px;">Amount</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:18px;">
+      <tr>
+        <td style="padding:5px 0;color:#64746a;font-size:12px;">Subtotal</td>
+        <td align="right" style="padding:5px 0;color:#17251c;font-size:12px;">${escapeEmailHtml(formatINR(sale.subtotalPaise))}</td>
+      </tr>
+      ${
+        discountTotal > 0
+          ? `<tr><td style="padding:5px 0;color:#168447;font-size:12px;">Discounts</td><td align="right" style="padding:5px 0;color:#168447;font-size:12px;font-weight:700;">-${escapeEmailHtml(formatINR(discountTotal))}</td></tr>`
+          : ""
+      }
+      <tr>
+        <td style="padding:5px 0;color:#64746a;font-size:12px;">Taxable value</td>
+        <td align="right" style="padding:5px 0;color:#17251c;font-size:12px;">${escapeEmailHtml(formatINR(sale.taxableTotalPaise))}</td>
+      </tr>
+      <tr>
+        <td style="padding:5px 0;color:#64746a;font-size:12px;">${sale.igstTotalPaise > 0 ? "IGST" : "CGST + SGST"}</td>
+        <td align="right" style="padding:5px 0;color:#17251c;font-size:12px;">${escapeEmailHtml(formatINR(sale.totalTaxPaise))}</td>
+      </tr>
+      ${
+        sale.notes
+          ? `<tr><td colspan="2" style="padding:7px 0;color:#64746a;font-size:12px;">${escapeEmailHtml(sale.notes).replace(/\r?\n/g, "<br>")}</td></tr>`
+          : ""
+      }
+      <tr>
+        <td style="padding:13px 0 0;border-top:1px solid #dfe8e1;color:#17251c;font-size:14px;font-weight:800;">Total payable</td>
+        <td align="right" style="padding:13px 0 0;border-top:1px solid #dfe8e1;color:#104b32;font-size:16px;font-weight:800;">${escapeEmailHtml(formatINR(sale.grandTotalPaise))}</td>
+      </tr>
+    </table>
+
+    <div style="margin-top:22px;padding-top:14px;border-top:1px solid #edf1ed;color:#758179;font-size:11px;line-height:1.6;">
+      ${escapeEmailHtml(storeAddress)}${storePhone ? ` &middot; ${escapeEmailHtml(storePhone)}` : ""}
+      ${business.gstin ? `<br>GSTIN: ${escapeEmailHtml(business.gstin)}` : ""}
+    </div>`;
+
+  return renderEmailShell({
+    preheader: `${documentType} ${sale.invoiceNumber} — ${formatINR(sale.grandTotalPaise)}`,
+    content,
+    businessName: business.name,
+    footerText: business.receiptFooter || `Thank you for shopping with ${business.name}.`,
+  });
 }
 
 function extractEmailAddress(raw: string): string {
@@ -592,35 +670,44 @@ export async function sendOrderMilestoneEmail(params: {
 
   const milestone = describeOrderMilestone(params.order);
   const subject = `${milestone.title} — ${params.business.name}`;
-  const html = `<!doctype html>
-<html>
-  <body style="margin:0;padding:24px;background:#F4F7F4;font-family:Arial,Helvetica,sans-serif;color:#202820;">
-    <div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
-      <div style="background:#168447;color:#ffffff;padding:18px 24px;">
-        <div style="font-size:17px;font-weight:700;">${params.business.name}</div>
-        ${params.branch ? `<div style="font-size:12px;margin-top:2px;">Branch: ${params.branch.name}</div>` : ""}
-      </div>
-      <div style="padding:20px 24px;">
-        <div style="display:inline-block;padding:4px 10px;border-radius:9999px;background:#F59E0B;color:#202820;font-size:11px;font-weight:700;text-transform:uppercase;">
-          ${params.order.status.replace(/_/g, " ")}
-        </div>
-        <h2 style="margin:12px 0 8px;font-size:18px;color:#202820;">${milestone.title}</h2>
-        <p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#334155;">${milestone.body}</p>
-        <div style="background:#F4F7F4;border-radius:10px;padding:14px;font-size:13px;">
-          <div><strong>Order:</strong> ${params.order.orderNumber}</div>
-          <div><strong>Total Payable:</strong> ${formatINR(params.order.grandTotalPaise)} (${
-            params.order.paymentCollected ? "Paid" : params.order.paymentMethod.replace(/_/g, " ").toUpperCase()
-          })</div>
-          ${
-            params.order.status !== "cancelled"
-              ? `<div style="margin-top:6px;"><strong>4-Digit Delivery OTP:</strong> <span style="font-family:monospace;font-size:16px;font-weight:700;color:#168447;">${params.order.deliveryOtp}</span></div>`
-              : ""
-          }
-        </div>
-      </div>
+  const status = params.order.status.replace(/_/g, " ");
+  const content = `
+    <div style="padding:22px;background:#f2f8f3;border:1px solid #e0eee2;border-radius:12px;text-align:center;">
+      <div style="display:inline-block;padding:6px 11px;background:#d7f4df;border-radius:999px;color:#14532d;font-size:10px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">${escapeEmailHtml(status)}</div>
+      <h1 style="margin:13px 0 7px;color:#17251c;font-size:22px;line-height:1.3;">${escapeEmailHtml(milestone.title)}</h1>
+      <p style="margin:0;color:#526257;font-size:14px;line-height:1.6;">${escapeEmailHtml(milestone.body)}</p>
     </div>
-  </body>
-</html>`;
+
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:18px;border:1px solid #e4ebe5;border-radius:10px;border-collapse:separate;border-spacing:0;">
+      <tr>
+        <td style="padding:13px 15px;border-bottom:1px solid #e8eee9;color:#718078;font-size:12px;">Order number</td>
+        <td align="right" style="padding:13px 15px;border-bottom:1px solid #e8eee9;color:#17251c;font-size:13px;font-weight:700;">${escapeEmailHtml(params.order.orderNumber)}</td>
+      </tr>
+      <tr>
+        <td style="padding:13px 15px;color:#718078;font-size:12px;">Total ${params.order.paymentCollected ? "(paid)" : ""}</td>
+        <td align="right" style="padding:13px 15px;color:#104b32;font-size:15px;font-weight:800;">${escapeEmailHtml(formatINR(params.order.grandTotalPaise))}</td>
+      </tr>
+    </table>
+    ${
+      params.order.status !== "cancelled"
+        ? `<div style="margin-top:17px;padding:17px 18px;background:#104b32;border-radius:12px;text-align:center;">
+            <div style="color:#c5e6d1;font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;">Your delivery verification code</div>
+            <div style="margin-top:7px;color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:28px;font-weight:800;letter-spacing:7px;">${escapeEmailHtml(params.order.deliveryOtp)}</div>
+            <div style="margin-top:7px;color:#d8f3e1;font-size:11px;">Share this code with your delivery partner when your order arrives.</div>
+          </div>`
+        : ""
+    }
+    ${
+      params.branch
+        ? `<div style="margin-top:18px;color:#758179;font-size:11px;line-height:1.6;">Prepared by ${escapeEmailHtml(params.branch.name)}${params.branch.address ? ` &middot; ${escapeEmailHtml(params.branch.address)}` : ""}</div>`
+        : ""
+    }`;
+  const html = renderEmailShell({
+    preheader: `${milestone.title} — order ${params.order.orderNumber}`,
+    content,
+    businessName: params.business.name,
+    footerText: `Thank you for choosing ${params.business.name}.`,
+  });
 
   return dispatchHtmlEmail({
     toEmail: params.toEmail,
@@ -630,34 +717,31 @@ export async function sendOrderMilestoneEmail(params: {
   });
 }
 
-function escapeEmailHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
 export async function sendPasswordResetEmail(params: {
   toEmail: string;
   name: string;
   resetUrl: string;
 }): Promise<EmailDispatchResult> {
   const subject = "Reset your KiranaPro password";
-  const html = `<!doctype html>
-<html>
-  <body style="margin:0;padding:24px;background:#F4F7F4;font-family:Arial,Helvetica,sans-serif;color:#202820;">
-    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:24px;">
-      <h1 style="margin:0 0 12px;font-size:20px;">Password reset</h1>
-      <p style="font-size:14px;line-height:1.5;">Hi ${escapeEmailHtml(params.name)}, use the button below to choose a new password. This link expires in 30 minutes and can only be used once.</p>
-      <p style="margin:24px 0;">
-        <a href="${escapeEmailHtml(params.resetUrl)}" style="display:inline-block;padding:12px 18px;border-radius:8px;background:#168447;color:#ffffff;text-decoration:none;font-weight:700;">Reset password</a>
-      </p>
-      <p style="font-size:12px;color:#64748b;">If you did not request this, you can ignore this email.</p>
-    </div>
-  </body>
-</html>`;
+  const content = `
+    <div style="width:44px;height:44px;line-height:44px;border-radius:14px;background:#e6f5e9;color:#168447;text-align:center;font-size:22px;font-weight:800;">&#128274;</div>
+    <h1 style="margin:17px 0 8px;color:#17251c;font-size:23px;line-height:1.3;">Reset your password</h1>
+    <p style="margin:0;color:#526257;font-size:14px;line-height:1.7;">Hi ${escapeEmailHtml(params.name)}, we received a request to reset your KiranaPro password. Use the secure button below to choose a new one.</p>
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0 18px;">
+      <tr>
+        <td align="center" bgcolor="#168447" style="border-radius:9px;">
+          <a href="${escapeEmailHtml(params.resetUrl)}" style="display:inline-block;padding:13px 21px;border:1px solid #168447;border-radius:9px;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;">Reset password</a>
+        </td>
+      </tr>
+    </table>
+    <div style="padding:13px 15px;background:#f7faf7;border-radius:9px;color:#64746a;font-size:12px;line-height:1.6;">This link expires in 30 minutes and can only be used once. If you did not request a reset, you can safely ignore this email.</div>
+    <p style="margin:16px 0 0;color:#8a978e;font-size:11px;line-height:1.5;">If the button doesn’t work, copy and paste this address into your browser:<br><span style="word-break:break-all;color:#168447;">${escapeEmailHtml(params.resetUrl)}</span></p>`;
+  const html = renderEmailShell({
+    preheader: "Use the secure link to reset your KiranaPro password.",
+    content,
+    businessName: "KiranaPro",
+    footerText: "This account security email was sent by KiranaPro.",
+  });
 
   return dispatchHtmlEmail({
     toEmail: params.toEmail,
