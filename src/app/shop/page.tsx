@@ -7,6 +7,7 @@ import {
   LayoutGrid,
   Search,
   Package,
+  Building2,
   User,
   Bell,
   MapPin,
@@ -29,7 +30,11 @@ import {
   Play,
   SkipForward,
   Trash2,
+  Truck,
+  Save,
+  ShieldCheck,
   ChevronRight,
+  ChevronDown,
   Clock,
   FileText,
   Mail,
@@ -120,7 +125,9 @@ export default function CustomerShopPage() {
   const [detectingLocation, setDetectingLocation] = useState(false);
   const [locationHint, setLocationHint] = useState("");
   const [showMapPicker, setShowMapPicker] = useState(false);
+  const [showAddressMapPicker, setShowAddressMapPicker] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [cartStep, setCartStep] = useState<1 | 2>(1);
   const [detailProduct, setDetailProduct] = useState<StorefrontProduct | null>(null);
   const [paymentSession, setPaymentSession] = useState<PaymentOrderSession | null>(null);
@@ -131,6 +138,10 @@ export default function CustomerShopPage() {
   const [newAddrLabel, setNewAddrLabel] = useState<"Home" | "Work" | "Other">("Home");
   const [newAddrText, setNewAddrText] = useState("");
   const [newAddrZip, setNewAddrZip] = useState("");
+  const [newAddrLocation, setNewAddrLocation] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
 
   const [message, setMessage] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -1074,75 +1085,198 @@ export default function CustomerShopPage() {
     return items;
   }, [orders]);
 
+  const isAccountLayout = section === "account" || section === "orders";
+
   return (
-    <div className="min-h-screen bg-[#F4F7F4] pb-28 text-[#202820] lg:pb-8">
-      {/* Top Header (Responsive across Mobile, Tablet, Desktop) */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-3 py-2.5 sm:px-5">
-          {/* Logo + Location */}
-          <div className="flex items-center gap-3">
+    <div
+      className={`min-h-screen bg-[#F4F7F4] pb-28 text-[#202820] lg:pb-8 ${
+        isAccountLayout ? "lg:grid lg:grid-cols-[212px_minmax(0,1fr)]" : ""
+      }`}
+    >
+      {isAccountLayout && (
+        <aside className="hidden border-r border-slate-200 bg-white lg:sticky lg:top-0 lg:row-span-2 lg:flex lg:h-screen lg:flex-col">
+          <div className="flex h-[84px] shrink-0 items-center gap-3 border-b border-slate-100 px-5">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#168447] text-white">
+              <ShoppingCart className="h-6 w-6" />
+            </span>
+            <span>
+              <span className="block text-lg font-extrabold leading-tight text-[#14532d]">
+                Kirana<span className="text-amber-500">Pro</span>
+              </span>
+              <span className="block text-[10px] font-semibold text-[#168447]">
+                Fresh Groceries
+              </span>
+            </span>
+          </div>
+
+          <nav aria-label="Customer account navigation" className="flex-1 space-y-1 px-3 py-4">
+            {(
+              [
+                { id: "shop", label: "Shop", icon: ShoppingCart },
+                { id: "orders", label: "My Orders", icon: Package },
+                { id: "addresses", label: "My Addresses", icon: MapPin },
+                { id: "subscriptions", label: "My Subscriptions", icon: Repeat },
+                { id: "payments", label: "Payment History", icon: CreditCard },
+                { id: "support", label: "Support", icon: Headphones },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active =
+                (item.id === "orders" && section === "orders") ||
+                (section === "account" && accountTab === item.id);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    if (item.id === "shop") {
+                      setSection("home");
+                    } else if (item.id === "orders") {
+                      setSection("orders");
+                    } else {
+                      setAccountTab(item.id);
+                      setSection("account");
+                    }
+                  }}
+                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-semibold transition ${
+                    active
+                      ? "bg-[#168447] text-white shadow-sm"
+                      : "text-slate-700 hover:bg-[#F4F7F4] hover:text-[#168447]"
+                  }`}
+                >
+                  <Icon className="h-4.5 w-4.5 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="mx-3 mb-4 rounded-2xl bg-[#eff9ed] p-4">
+            <div className="flex h-24 items-center justify-center rounded-xl bg-white/70 text-[#168447]">
+              <ShoppingCart className="h-12 w-12" />
+            </div>
+            <p className="mt-3 text-sm font-extrabold leading-snug text-[#14532d]">
+              Fresh Groceries at Your Doorstep
+            </p>
             <button
               type="button"
               onClick={() => setSection("home")}
-              className="flex items-center gap-2 text-left"
+              className="mt-3 rounded-full bg-[#168447] px-3 py-2 text-xs font-bold text-white"
             >
-              <span className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-[#168447] text-sm font-extrabold text-white">
-                PT
-              </span>
-              <div>
-                <div className="text-sm font-extrabold tracking-tight text-[#202820] sm:text-base">
-                  Pavan Traders
-                </div>
-                <div className="text-[10px] font-semibold text-[#168447]">
-                  Fresh Groceries Delivered
-                </div>
-              </div>
-            </button>
-
-            {/* Location Selector Pill */}
-            <button
-              type="button"
-              onClick={() => setShowMapPicker(true)}
-              className="hidden items-center gap-1.5 rounded-[10px] border border-slate-200 bg-[#F4F7F4] px-3 py-1.5 text-xs font-semibold text-[#202820] hover:border-[#168447] sm:inline-flex"
-            >
-              <MapPin className="h-3.5 w-3.5 text-[#168447]" />
-              <span className="max-w-[160px] truncate">
-                {matchedZipcode
-                  ? `${matchedZipcode.areaName} (${deliveryZipcode})`
-                  : `PIN ${deliveryZipcode}`}
-              </span>
+              Happy Shopping! 🙂
             </button>
           </div>
+          <div className="border-t border-slate-100 px-4 py-3 text-center text-[11px] font-medium text-slate-500">
+            © 2026 KiranaPro
+          </div>
+        </aside>
+      )}
 
-          {/* Desktop Navigation */}
-          <nav className="hidden items-center gap-1 lg:flex" aria-label="Customer navigation">
-            {(
-              [
-                { id: "home", label: "Home" },
-                { id: "categories", label: "Categories" },
-                { id: "search", label: "Search" },
-                { id: "orders", label: `My Orders (${orders.length})` },
-                { id: "account", label: "My Account" },
-              ] as const
-            ).map((item) => (
+      {/* Customer storefront header */}
+      <header
+        className={`sticky top-0 z-30 shadow-sm ${
+          isAccountLayout ? "lg:col-start-2" : ""
+        }`}
+      >
+        <div className={`bg-[#087d3e] text-white ${isAccountLayout ? "lg:hidden" : ""}`}>
+          <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-3 py-2.5 sm:px-5">
+            <div className="flex min-w-0 items-center gap-3">
               <button
-                key={item.id}
                 type="button"
-                onClick={() => setSection(item.id)}
-                className={`rounded-[10px] px-3 py-2 text-xs font-bold transition ${
-                  section === item.id
-                    ? "bg-[#168447] text-white"
-                    : "text-[#202820]/80 hover:bg-[#F4F7F4]"
-                }`}
+                onClick={() => setSection("home")}
+                className="flex shrink-0 items-center gap-2.5 text-left"
               >
-                {item.label}
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-[#087d3e]">
+                  <ShoppingCart className="h-6 w-6" />
+                </span>
+                <span>
+                  <span className="block text-lg font-extrabold leading-tight tracking-tight">
+                    Kirana<span className="text-amber-300">Pro</span>
+                  </span>
+                  <span className="block text-[10px] font-medium italic leading-tight text-white/85">
+                    Fresh Groceries Delivered
+                  </span>
+                </span>
               </button>
-            ))}
-          </nav>
 
-          {/* Search (Desktop/Tablet) + Notifications + Profile */}
-          <div className="flex items-center gap-2">
-            <div className="relative hidden md:block">
+              <span className="hidden h-9 border-l border-white/30 lg:block" />
+
+              <button
+                type="button"
+                onClick={() => setShowMapPicker(true)}
+                className="hidden min-w-0 items-center gap-1.5 rounded-lg px-2 py-2 text-left text-xs font-semibold text-white hover:bg-white/10 lg:flex"
+              >
+                <MapPin className="h-4 w-4 shrink-0" />
+                <span className="max-w-[150px] truncate">
+                  {matchedZipcode
+                    ? `${matchedZipcode.areaName} (${deliveryZipcode})`
+                    : `PIN ${deliveryZipcode}`}
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+              </button>
+            </div>
+
+            {!isAccountLayout && <nav
+              className="hidden items-center gap-1 lg:flex"
+              aria-label="Customer navigation"
+            >
+              {(
+                [
+                  { id: "home", label: "Home", icon: Home },
+                  { id: "categories", label: "Categories", icon: LayoutGrid },
+                  { id: "search", label: "Search", icon: Search },
+                  { id: "orders", label: "My Orders", icon: Package },
+                  { id: "account", label: "My Account", icon: User },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSection(item.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold transition ${
+                      section === item.id
+                        ? "bg-white text-[#087d3e]"
+                        : "text-white hover:bg-white/10"
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span>{item.label}</span>
+                    {item.id === "orders" && orders.length > 0 && (
+                      <span>({orders.length})</span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>}
+          </div>
+        </div>
+
+        <div
+          className={`border-b ${
+            isAccountLayout
+              ? "border-white/20 bg-[#087d3e] text-white"
+              : "border-slate-200 bg-white"
+          }`}
+        >
+          <div className="mx-auto flex max-w-[1440px] items-center gap-2 px-3 py-2.5 sm:px-5">
+            {isAccountLayout && (
+              <button
+                type="button"
+                onClick={() => setShowMapPicker(true)}
+                className="hidden shrink-0 items-center gap-1.5 rounded-full px-2 py-2 text-xs font-semibold text-white hover:bg-white/10 lg:inline-flex"
+              >
+                <MapPin className="h-4 w-4" />
+                <span className="max-w-[150px] truncate">
+                  {matchedZipcode
+                    ? `${matchedZipcode.areaName} (${deliveryZipcode})`
+                    : `PIN ${deliveryZipcode}`}
+                </span>
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <div className="relative hidden min-w-0 flex-1 lg:block">
               <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#168447]" />
               <input
                 ref={desktopSearchRef}
@@ -1155,17 +1289,17 @@ export default function CustomerShopPage() {
                   setSearch(e.target.value);
                   if (section !== "categories") setSection("search");
                 }}
-                placeholder="Search groceries…"
-                className="w-52 rounded-[10px] border border-slate-200 bg-[#F4F7F4] py-2 pr-3 pl-9 text-xs outline-none focus:border-[#168447] focus:bg-white xl:w-64"
+                placeholder="Search groceries..."
+                className="w-full rounded-full border border-slate-200 bg-[#F4F7F4] py-2.5 pr-4 pl-10 text-sm outline-none focus:border-[#168447] focus:bg-white"
               />
             </div>
 
-            {branches.length > 1 && (
+            {!isAccountLayout && branches.length > 0 && (
               <select
                 value={activeStoreId}
                 onChange={(e) => setActiveStoreId(e.target.value)}
                 aria-label="Select store branch"
-                className="hidden rounded-[10px] border border-slate-200 bg-[#F4F7F4] px-2.5 py-2 text-xs font-semibold sm:block"
+                className="hidden min-w-0 max-w-[280px] flex-1 rounded-full border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-[#202820] md:block"
               >
                 {branches.map((b) => (
                   <option key={b.id} value={b.id}>
@@ -1175,24 +1309,30 @@ export default function CustomerShopPage() {
               </select>
             )}
 
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setShowNotifications((v) => !v)}
-                aria-label="Notifications"
-                className="relative rounded-[10px] border border-slate-200 bg-white p-2 text-[#202820] hover:bg-[#F4F7F4]"
+                aria-label={`Notifications (${notifications.length})`}
+                aria-expanded={showNotifications}
+                className="relative rounded-full border border-slate-200 bg-white p-2.5 text-[#202820] hover:bg-[#F4F7F4]"
               >
                 <Bell className="h-4 w-4" />
-                <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#F59E0B]" />
+                {notifications.length > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white">
+                    {notifications.length}
+                  </span>
+                )}
               </button>
 
               {showNotifications && (
-                <div className="absolute right-0 z-40 mt-2 w-72 rounded-[12px] border border-slate-200 bg-white p-3 shadow-lg">
+                <div className="absolute right-0 z-40 mt-2 w-72 rounded-[12px] border border-slate-200 bg-white p-3 text-[#202820] shadow-lg">
                   <div className="mb-2 flex items-center justify-between text-xs font-bold">
                     <span>Notifications</span>
                     <button
                       type="button"
                       onClick={() => setShowNotifications(false)}
+                      aria-label="Close notifications"
                       className="text-slate-400"
                     >
                       <X className="h-4 w-4" />
@@ -1219,31 +1359,65 @@ export default function CustomerShopPage() {
                 setCartStep(1);
                 setSection("cart");
               }}
-              className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#168447] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#126b39]"
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2.5 text-xs font-bold text-white ${
+                isAccountLayout
+                  ? "border border-white/60 bg-transparent hover:bg-white/10"
+                  : "bg-[#168447] hover:bg-[#126b39]"
+              }`}
             >
               <ShoppingCart className="h-4 w-4" />
               <span>Cart ({totalItemCount})</span>
               {totalItemCount > 0 && (
-                <span className="hidden rounded bg-white/20 px-1.5 py-0.5 text-[10px] sm:inline">
+                <span className="hidden text-[10px] text-white/85 sm:inline">
                   {formatINR(grandTotalPaise)}
                 </span>
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setSection("account")}
-              className="inline-flex items-center gap-1.5 rounded-[10px] border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-[#202820] hover:bg-[#F4F7F4]"
-            >
-              <User className="h-4 w-4 text-[#168447]" />
-              <span className="hidden sm:inline">{user?.name.split(" ")[0] || "Account"}</span>
-            </button>
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowAccountMenu((open) => !open)}
+                aria-expanded={showAccountMenu}
+                aria-label="Open account menu"
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-[#202820] hover:bg-[#F4F7F4] sm:px-3"
+              >
+                <User className="h-4 w-4 text-[#168447]" />
+                <span className="hidden sm:inline">
+                  {user?.name.split(" ")[0] || "Account"}
+                </span>
+                <ChevronDown className="hidden h-3.5 w-3.5 sm:block" />
+              </button>
+              {showAccountMenu && (
+                <div className="absolute right-0 z-40 mt-2 w-44 rounded-xl border border-slate-200 bg-white p-1.5 text-[#202820] shadow-lg">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSection("account");
+                      setShowAccountMenu(false);
+                    }}
+                    className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-[#F4F7F4]"
+                  >
+                    My Account
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await logout();
+                      router.replace("/login");
+                    }}
+                    className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                  >
+                    Sign Out
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Mobile Compact Location & Search Bar (<768px) */}
-        <div className="flex flex-col gap-2 border-t border-slate-100 bg-white px-3 py-2 sm:hidden">
-          <div className="flex items-center justify-between gap-2 text-xs">
+        <div className="border-b border-slate-100 bg-white px-3 py-2 lg:hidden">
+          <div className="mb-2 flex items-center justify-between gap-2 text-xs">
             <button
               type="button"
               onClick={() => setShowMapPicker(true)}
@@ -1274,15 +1448,19 @@ export default function CustomerShopPage() {
                 setSearch(e.target.value);
                 setSection("search");
               }}
-              placeholder="Search rice, milk, vegetables, snacks…"
-              className="w-full rounded-[10px] border border-slate-200 bg-[#F4F7F4] py-2 pr-3 pl-9 text-xs outline-none focus:border-[#168447] focus:bg-white"
+              placeholder="Search groceries..."
+              className="w-full rounded-full border border-slate-200 bg-[#F4F7F4] py-2.5 pr-3 pl-9 text-xs outline-none focus:border-[#168447] focus:bg-white"
             />
           </div>
         </div>
       </header>
 
       {/* Main Content Container */}
-      <main className="mx-auto max-w-[1440px] px-3 py-4 sm:px-5">
+      <main
+        className={`mx-auto max-w-[1440px] px-3 py-4 sm:px-5 ${
+          isAccountLayout ? "w-full lg:col-start-2 lg:row-start-2" : ""
+        }`}
+      >
         {message && (
           <div className="mb-4 flex items-center justify-between rounded-[12px] border border-[#168447]/30 bg-white px-4 py-2.5 text-xs font-semibold text-[#168447]">
             <span>{message}</span>
@@ -1319,66 +1497,66 @@ export default function CustomerShopPage() {
                 </div>
               ) : section === "home" ? (
                 <>
-                  {/* Solid-color Promotional Banners (Zero gradients) */}
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                    <div className="flex flex-col justify-between rounded-[14px] bg-[#168447] p-5 text-white md:col-span-2">
-                      <div>
-                        <span className="inline-block rounded-full bg-[#F59E0B] px-2.5 py-0.5 text-[11px] font-extrabold text-[#202820]">
-                          DAILY GROCERY OFFERS
+                  <section className="relative isolate min-h-[220px] overflow-hidden rounded-[20px] bg-[#e8f4b7] shadow-sm sm:min-h-[235px]">
+                    <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_68%_45%,rgba(255,255,255,0.82),transparent_58%),linear-gradient(105deg,#e5f4b4_0%,#d1ed9b_55%,#a9d867_100%)]" />
+                    <div className="relative flex min-h-[220px] items-center px-5 py-6 sm:min-h-[235px] sm:px-8 lg:px-12">
+                      <div className="z-10 max-w-xl">
+                        <span className="inline-block rounded-full bg-[#f7b50c] px-3 py-1 text-[10px] font-extrabold uppercase tracking-wide text-[#263b20]">
+                          Good Quality · Best Prices · Fast Delivery
                         </span>
-                        <h1 className="mt-2.5 text-xl font-extrabold sm:text-2xl">
+                        <h1 className="mt-3 max-w-lg text-3xl font-black leading-[1.05] tracking-tight text-[#14532d] sm:text-4xl lg:text-5xl">
                           Fresh Groceries at Your Doorstep
                         </h1>
-                        <p className="mt-1 text-xs text-white/90">
-                          Free delivery above ₹500 · Use code{" "}
-                          <strong className="rounded bg-white/20 px-1.5 py-0.5 font-mono">
-                            PAVAN50
-                          </strong>{" "}
-                          for ₹50 off orders ₹300+
-                        </p>
+                        <div className="mt-4 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSection("categories")}
+                            className="inline-flex items-center gap-2 rounded-full bg-[#168447] px-5 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#126b39]"
+                          >
+                            Shop Now <ChevronRight className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowMapPicker(true)}
+                            className="rounded-full border border-[#168447]/30 bg-white/70 px-4 py-2.5 text-xs font-bold text-[#14532d] hover:bg-white"
+                          >
+                            PIN {deliveryZipcode} · Change
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAccountTab("subscriptions");
+                              setSection("account");
+                            }}
+                            className="rounded-full px-3 py-2.5 text-xs font-bold text-[#14532d] hover:bg-white/50"
+                          >
+                            Subscriptions
+                          </button>
+                        </div>
                       </div>
-                      <div className="mt-4 flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setSection("categories")}
-                          className="rounded-[10px] bg-white px-4 py-2 text-xs font-extrabold text-[#168447] hover:bg-[#F4F7F4]"
-                        >
-                          Shop Offers Now
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowMapPicker(true)}
-                          className="rounded-[10px] border border-white/30 bg-white/10 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/20"
-                        >
-                          PIN {deliveryZipcode} · Change
-                        </button>
-                      </div>
-                    </div>
 
-                    <div className="flex flex-col justify-between rounded-[14px] border border-[#F59E0B]/40 bg-white p-4">
-                      <div>
-                        <span className="inline-block rounded-full bg-[#F59E0B]/20 px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#202820]">
-                          Subscription Plans
-                        </span>
-                        <h2 className="mt-2 text-base font-extrabold text-[#202820]">
-                          Daily Milk &amp; Staples
-                        </h2>
-                        <p className="mt-1 text-xs text-[#202820]/70">
-                          Schedule daily, weekly or monthly doorstep deliveries. Pause or skip anytime.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAccountTab("subscriptions");
-                          setSection("account");
-                        }}
-                        className="mt-3 inline-flex items-center gap-1 text-xs font-extrabold text-[#168447] hover:underline"
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 right-0 hidden w-[48%] items-center justify-center md:flex"
                       >
-                        Manage Subscriptions <ChevronRight className="h-3.5 w-3.5" />
-                      </button>
+                        <div className="absolute right-[18%] h-52 w-52 rounded-full bg-white/50 blur-2xl" />
+                        <div className="relative mr-6 flex h-48 w-48 items-center justify-center overflow-hidden rounded-full border-8 border-white/60 bg-white/70 shadow-xl lg:mr-12 lg:h-56 lg:w-56">
+                          <img
+                            src="/images/products/tomatoes.jpg"
+                            alt=""
+                            className="h-full w-full object-cover mix-blend-multiply"
+                          />
+                        </div>
+                        <div className="absolute right-4 bottom-5 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-4 border-white/70 bg-white/75 shadow-lg lg:right-10 lg:h-28 lg:w-28">
+                          <img
+                            src="/images/products/bananas.jpg"
+                            alt=""
+                            className="h-full w-full object-cover mix-blend-multiply"
+                          />
+                        </div>
+                      </div>
                     </div>
-                  </div>
+                  </section>
 
                   {/* Shop by Category */}
                   <section>
@@ -1394,7 +1572,7 @@ export default function CustomerShopPage() {
                         View all →
                       </button>
                     </div>
-                    <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-4">
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                       {categories.map((c) => (
                         <button
                           key={c.id}
@@ -1403,34 +1581,53 @@ export default function CustomerShopPage() {
                             setSelectedCategory(c.id);
                             setSection("categories");
                           }}
-                          className="flex flex-col items-center rounded-[12px] border border-slate-200 bg-white p-3 text-center transition hover:border-[#168447]"
+                          className="flex min-h-[78px] items-center gap-3 rounded-[14px] border border-slate-200 bg-white p-2.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#168447] hover:shadow-md sm:p-3"
                         >
-                          <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-[10px] bg-[#F4F7F4] p-1">
+                          <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#F4F7F4] p-1 sm:h-14 sm:w-14">
                             <img
                               src={getCategoryImageUrl(c.name)}
                               alt={c.name}
                               className="h-full w-full object-contain"
                             />
                           </div>
-                          <span className="mt-2 line-clamp-2 text-[11px] font-bold text-[#202820]">
+                          <span className="line-clamp-2 text-[11px] font-bold leading-tight text-[#202820] sm:text-xs">
                             {c.name}
                           </span>
                         </button>
                       ))}
+                      <button
+                        type="button"
+                        onClick={() => setSection("categories")}
+                        className="flex min-h-[78px] items-center justify-center gap-2 rounded-[14px] border border-slate-200 bg-white p-3 text-xs font-bold text-[#168447] shadow-sm transition hover:-translate-y-0.5 hover:border-[#168447] hover:shadow-md"
+                      >
+                        <LayoutGrid className="h-5 w-5" />
+                        More Categories
+                      </button>
                     </div>
                   </section>
 
                   {/* Today's Offers */}
-                  <section>
+                  <section className="rounded-[18px] border border-[#d4efc7] bg-[#edf8e8] p-3 sm:p-4">
                     <div className="mb-3 flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <h2 className="text-base font-extrabold text-[#202820]">
+                        <Tag className="h-4 w-4 text-[#168447]" />
+                        <h2 className="text-base font-extrabold text-[#14532d]">
                           Today&apos;s Offers
                         </h2>
-                        <span className="rounded-full bg-[#F59E0B] px-2 py-0.5 text-[10px] font-bold text-[#202820]">
+                        <span className="rounded-full bg-[#168447] px-2.5 py-1 text-[10px] font-bold text-white">
                           SAVE MORE
                         </span>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOnlyOffers(true);
+                          setSection("categories");
+                        }}
+                        className="text-xs font-bold text-[#168447] hover:underline"
+                      >
+                        View all offers →
+                      </button>
                     </div>
                     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                       {todaysOffers.map((p) => (
@@ -1761,13 +1958,20 @@ export default function CustomerShopPage() {
 
         {/* My Account (Addresses, Wishlist, Subscriptions, Payments, Support) */}
         {section === "account" && (
-          <div className="mx-auto max-w-4xl space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-slate-200 bg-white p-4">
-              <div>
-                <h1 className="text-lg font-extrabold text-[#202820]">{user?.name}</h1>
-                <p className="text-xs text-[#202820]/70">
-                  {user?.email} · {user?.phone}
-                </p>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:px-5">
+              <div className="flex min-w-0 items-center gap-4">
+                <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[#e5f7e9] text-[#168447]">
+                  <User className="h-9 w-9 fill-current" />
+                </span>
+                <div className="min-w-0">
+                  <h1 className="truncate text-xl font-extrabold text-[#202820]">
+                    {user?.name}
+                  </h1>
+                  <p className="truncate text-sm text-slate-600">
+                    {user?.email} <span className="px-1">·</span> {user?.phone}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
@@ -1775,13 +1979,13 @@ export default function CustomerShopPage() {
                   await logout();
                   router.replace("/login");
                 }}
-                className="inline-flex items-center gap-1.5 rounded-[10px] border border-slate-200 px-3 py-2 text-xs font-bold text-[#202820] hover:bg-[#F4F7F4]"
+                className="inline-flex items-center gap-2 rounded-full border border-slate-200 px-4 py-2.5 text-sm font-bold text-[#202820] hover:bg-[#F4F7F4]"
               >
-                <LogOut className="h-3.5 w-3.5" /> Sign Out
+                <LogOut className="h-4 w-4" /> Sign Out
               </button>
             </div>
 
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
+            <div className="flex gap-2 overflow-x-auto pb-1">
               {(
                 [
                   { id: "addresses", label: "Saved Addresses", icon: MapPin },
@@ -1801,13 +2005,13 @@ export default function CustomerShopPage() {
                     key={t.id}
                     type="button"
                     onClick={() => setAccountTab(t.id)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-[10px] px-3.5 py-2 text-xs font-bold transition ${
+                    className={`inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold transition ${
                       accountTab === t.id
                         ? "bg-[#168447] text-white"
                         : "border border-slate-200 bg-white text-[#202820]"
                     }`}
                   >
-                    <Icon className="h-3.5 w-3.5" />
+                    <Icon className="h-4 w-4" />
                     {t.label}
                   </button>
                 );
@@ -1815,16 +2019,32 @@ export default function CustomerShopPage() {
             </div>
 
             {accountTab === "addresses" && (
-              <div className="space-y-4 rounded-[14px] border border-slate-200 bg-white p-4 text-xs">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-5">
+                <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                   {savedAddresses.map((addr) => (
                     <div
                       key={addr.id}
-                      className="flex flex-col justify-between rounded-[12px] border border-slate-200 bg-[#F4F7F4] p-3"
+                      className="flex min-h-[168px] items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
                     >
-                      <div>
-                        <div className="flex items-center justify-between">
-                          <span className="rounded bg-[#168447] px-2 py-0.5 text-[10px] font-bold text-white">
+                      <span className="hidden h-24 w-24 shrink-0 items-center justify-center rounded-2xl bg-[#eff9ed] text-[#168447] sm:flex">
+                        {addr.label === "Home" ? (
+                          <Home className="h-12 w-12" />
+                        ) : addr.label === "Work" ? (
+                          <Building2 className="h-12 w-12" />
+                        ) : (
+                          <MapPin className="h-12 w-12" />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#168447] px-3 py-1 text-xs font-bold text-white">
+                            {addr.label === "Home" ? (
+                              <Home className="h-3.5 w-3.5" />
+                            ) : addr.label === "Work" ? (
+                              <Building2 className="h-3.5 w-3.5" />
+                            ) : (
+                              <MapPin className="h-3.5 w-3.5" />
+                            )}
                             {addr.label}
                           </span>
                           <button
@@ -1835,30 +2055,48 @@ export default function CustomerShopPage() {
                                 addressId: addr.id,
                               })
                             }
-                            className="text-rose-600"
+                            aria-label={`Remove ${addr.label} address`}
+                            className="rounded-full bg-rose-50 p-2 text-rose-600 hover:bg-rose-100"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-4 w-4" />
                           </button>
                         </div>
-                        <p className="mt-2 font-medium text-[#202820]">{addr.address}</p>
-                        <p className="mt-0.5 font-mono text-[11px] text-[#202820]/70">
+                        <p className="mt-2 line-clamp-2 text-sm font-medium leading-6 text-[#202820]">
+                          <MapPin className="mr-1 inline h-4 w-4 text-[#168447]" />
+                          {addr.address}
+                        </p>
+                        <p className="mt-0.5 font-mono text-xs text-slate-500">
                           PIN: {addr.zipcode}
                         </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeliveryAddress(addr.address);
+                            setDeliveryZipcode(addr.zipcode);
+                            setCustomerLocation(
+                              addr.latitude !== undefined && addr.longitude !== undefined
+                                ? {
+                                    latitude: addr.latitude,
+                                    longitude: addr.longitude,
+                                  }
+                                : null
+                            );
+                            setSection("home");
+                            setMessage(`Delivering to ${addr.label} (${addr.zipcode})`);
+                          }}
+                          className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#168447] py-2 text-sm font-bold text-[#168447] hover:bg-[#eff9ed]"
+                        >
+                          <Truck className="h-4 w-4" />
+                          Deliver Here
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDeliveryAddress(addr.address);
-                          setDeliveryZipcode(addr.zipcode);
-                          setSection("home");
-                          setMessage(`Delivering to ${addr.label} (${addr.zipcode})`);
-                        }}
-                        className="mt-3 rounded-[8px] border border-[#168447] bg-white py-1.5 font-bold text-[#168447]"
-                      >
-                        Deliver Here
-                      </button>
                     </div>
                   ))}
+                  {savedAddresses.length === 0 && (
+                    <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-600 xl:col-span-2">
+                      No saved addresses yet. Add one below, or select its exact location on the map.
+                    </div>
+                  )}
                 </div>
 
                 <form
@@ -1869,47 +2107,97 @@ export default function CustomerShopPage() {
                       label: newAddrLabel,
                       address: newAddrText,
                       zipcode: newAddrZip,
+                      latitude: newAddrLocation?.latitude,
+                      longitude: newAddrLocation?.longitude,
                     });
                     if (ok) {
                       setNewAddrText("");
+                      setNewAddrZip("");
+                      setNewAddrLocation(null);
                       setMessage("Saved new delivery address.");
                     }
                   }}
-                  className="grid grid-cols-1 gap-2 border-t border-slate-100 pt-3 sm:grid-cols-12"
+                  className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
                 >
-                  <select
-                    value={newAddrLabel}
-                    onChange={(e) =>
-                      setNewAddrLabel(e.target.value as "Home" | "Work" | "Other")
-                    }
-                    className="rounded-[10px] border border-slate-300 px-2.5 py-2 font-semibold sm:col-span-2"
-                  >
-                    <option value="Home">Home</option>
-                    <option value="Work">Work</option>
-                    <option value="Other">Other</option>
-                  </select>
-                  <input
-                    required
-                    value={newAddrText}
-                    onChange={(e) => setNewAddrText(e.target.value)}
-                    placeholder="New address (Flat, street, landmark)"
-                    className="rounded-[10px] border border-slate-300 px-3 py-2 sm:col-span-6"
-                  />
-                  <input
-                    required
-                    maxLength={6}
-                    value={newAddrZip}
-                    onChange={(e) => setNewAddrZip(e.target.value)}
-                    placeholder="PIN Code"
-                    className="rounded-[10px] border border-slate-300 px-3 py-2 font-mono sm:col-span-2"
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-[10px] bg-[#168447] py-2 font-bold text-white sm:col-span-2"
-                  >
-                    Save
-                  </button>
+                  <h2 className="flex items-center gap-2 text-base font-extrabold text-[#202820]">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#168447] text-white">
+                      <Plus className="h-5 w-5" />
+                    </span>
+                    Add New Address
+                  </h2>
+                  <div className="grid grid-cols-1 items-end gap-3 lg:grid-cols-[180px_minmax(0,1fr)_190px_auto]">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Address Type
+                      <select
+                        value={newAddrLabel}
+                        onChange={(e) =>
+                          setNewAddrLabel(e.target.value as "Home" | "Work" | "Other")
+                        }
+                        className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-sm font-medium text-[#202820] outline-none focus:border-[#168447]"
+                      >
+                        <option value="Home">Home</option>
+                        <option value="Work">Work</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    </label>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Address (Flat, street, landmark)
+                      <span className="mt-1.5 flex gap-2">
+                        <input
+                          required
+                          minLength={5}
+                          maxLength={240}
+                          value={newAddrText}
+                          onChange={(e) => {
+                            setNewAddrText(e.target.value);
+                            setNewAddrLocation(null);
+                          }}
+                          placeholder="Enter your address..."
+                          className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-3 text-sm font-normal text-[#202820] outline-none focus:border-[#168447]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowAddressMapPicker(true)}
+                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#168447] px-3 py-2 text-xs font-bold text-[#168447] hover:bg-[#eff9ed]"
+                          aria-label="Select address on map"
+                        >
+                          <MapPin className="h-4 w-4" />
+                          <span className="hidden sm:inline">Map</span>
+                        </button>
+                      </span>
+                    </label>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      PIN Code
+                      <input
+                        required
+                        inputMode="numeric"
+                        pattern="[0-9]{5,6}"
+                        maxLength={6}
+                        value={newAddrZip}
+                        onChange={(e) => {
+                          setNewAddrZip(e.target.value.replace(/\D/g, "").slice(0, 6));
+                          setNewAddrLocation(null);
+                        }}
+                        placeholder="Enter PIN Code"
+                        className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 font-mono text-sm font-normal text-[#202820] outline-none focus:border-[#168447]"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#168447] px-5 py-3 text-sm font-bold text-white hover:bg-[#126b39]"
+                    >
+                      <Save className="h-4 w-4" />
+                      Save Address
+                    </button>
+                  </div>
                 </form>
+
+                <div className="flex items-center gap-3 rounded-2xl bg-[#eff9ed] px-4 py-3 text-sm font-medium text-[#202820]">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#d7f0d7] text-[#168447]">
+                    <ShieldCheck className="h-6 w-6" />
+                  </span>
+                  Your addresses are secure and only used for delivery purposes.
+                </div>
               </div>
             )}
 
@@ -2258,6 +2546,28 @@ export default function CustomerShopPage() {
             setShowMapPicker(false);
           }}
           onClose={() => setShowMapPicker(false)}
+        />
+      )}
+
+      {showAddressMapPicker && (
+        <MapLocationPickerModal
+          initialLat={newAddrLocation?.latitude}
+          initialLon={newAddrLocation?.longitude}
+          initialAddress={newAddrText}
+          initialZipcode={newAddrZip}
+          branchName={currentBranch?.name || "Pavan Traders"}
+          restrictDeliveryToZipcodes={currentBranch?.restrictDeliveryToZipcodes ?? true}
+          serviceableZipcodes={currentBranch?.serviceableZipcodes ?? []}
+          onConfirm={(selection) => {
+            setNewAddrText(selection.address);
+            setNewAddrZip(selection.zipcode);
+            setNewAddrLocation({
+              latitude: selection.latitude,
+              longitude: selection.longitude,
+            });
+            setShowAddressMapPicker(false);
+          }}
+          onClose={() => setShowAddressMapPicker(false)}
         />
       )}
 

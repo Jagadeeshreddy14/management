@@ -14,8 +14,8 @@ const accountMutationSchema = z.discriminatedUnion("action", [
     label: z.enum(["Home", "Work", "Other"]),
     address: z.string().min(5).max(240),
     zipcode: z.string().regex(/^\d{5,6}$/),
-    latitude: z.number().optional(),
-    longitude: z.number().optional(),
+    latitude: z.number().min(-90).max(90).optional(),
+    longitude: z.number().min(-180).max(180).optional(),
   }),
   z.object({
     action: z.literal("remove_address"),
@@ -52,7 +52,18 @@ const accountMutationSchema = z.discriminatedUnion("action", [
     mode: z.enum(["pause", "resume", "skip_next", "update_qty"]),
     quantity: z.number().int().positive().optional(),
   }),
-]);
+]).superRefine((input, ctx) => {
+  if (
+    input.action === "add_address" &&
+    (input.latitude === undefined) !== (input.longitude === undefined)
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["longitude"],
+      message: "Map coordinates must include both latitude and longitude",
+    });
+  }
+});
 
 export async function GET() {
   try {
