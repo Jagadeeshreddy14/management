@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Store, ArrowRight, KeyRound } from "lucide-react";
@@ -36,6 +36,7 @@ const DEMO_ACCOUNTS: Array<{
 export default function LoginPage() {
   const router = useRouter();
   const refreshSession = useAppStore((s) => s.refreshSession);
+  const demoAppUrl = process.env.NEXT_PUBLIC_DEMO_APP_URL;
   const [selectedRole, setSelectedRole] = useState<UserRole | "any">("any");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
@@ -75,10 +76,27 @@ export default function LoginPage() {
     }
   };
 
-  const handleDemoLogin = async (demoUserId: string) => {
+  const handleDemoLogin = useCallback(async (demoUserId: string) => {
     setError("");
     setSubmitting(true);
     try {
+      if (demoAppUrl && process.env.NODE_ENV === "production") {
+        let destination: URL;
+        try {
+          destination = new URL("/login", demoAppUrl);
+        } catch {
+          setError("The demo app URL is invalid. Please contact the administrator.");
+          return;
+        }
+        if (destination.origin === window.location.origin) {
+          setError("The demo workspace must use a separate deployment.");
+          return;
+        }
+        destination.searchParams.set("demoUserId", demoUserId);
+        window.location.assign(destination.toString());
+        return;
+      }
+
       const res = await fetch("/api/auth/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -96,7 +114,12 @@ export default function LoginPage() {
     } finally {
       setSubmitting(false);
     }
-  };
+  }, [demoAppUrl, refreshSession, router]);
+
+  useEffect(() => {
+    const demoUserId = new URLSearchParams(window.location.search).get("demoUserId");
+    if (demoUserId) void handleDemoLogin(demoUserId);
+  }, [handleDemoLogin]);
 
   return (
     <div className="flex min-h-screen flex-col justify-center bg-slate-50 px-4 py-8 sm:px-6">
@@ -180,7 +203,7 @@ export default function LoginPage() {
               {submitting ? "Verifying Role & Signing In…" : "Sign In"}
             </button>
           </form>
-          {process.env.NODE_ENV !== "production" && (
+          {(process.env.NODE_ENV !== "production" || demoAppUrl) && (
             <div className="mt-5 border-t border-slate-100 pt-4">
               <div className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 Demo logins · Password: Kirana@123

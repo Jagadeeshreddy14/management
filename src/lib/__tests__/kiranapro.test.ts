@@ -27,12 +27,20 @@ import { sendInvoiceEmail, sendOrderMilestoneEmail } from "@/lib/server/email";
 import { getCategoryImageUrl, getProductImageUrl } from "@/lib/product-images";
 import { generateQrMatrix } from "@/lib/qr";
 import { buildCustomerWhatsAppAlertUrl } from "@/lib/notifications";
+import { getFirestoreStateDocumentPath } from "@/lib/server/repository";
 import {
   createPhonePeMerchantOrderId,
   signPaymentProofToken,
   verifyPhonePeMerchantOrderId,
   verifyRazorpayPaymentSignature,
 } from "@/lib/server/payments";
+
+describe("Demo workspace storage", () => {
+  it("uses a separate Firestore document for demo data", () => {
+    assert.equal(getFirestoreStateDocumentPath(false), "kiranapro_state/primary");
+    assert.equal(getFirestoreStateDocumentPath(true), "kiranapro_state/demo");
+  });
+});
 
 describe("Fresh workspace bootstrap", () => {
   it("starts empty and creates the first owner using submitted business details", () => {

@@ -5,10 +5,16 @@ import { getFirebaseAdmin } from "@/lib/firebase/admin";
 
 const DATA_DIR = path.join(process.cwd(), ".kirana-data");
 const DATA_FILE = path.join(DATA_DIR, "db.json");
-const FIRESTORE_DOC = "kiranapro_state/primary";
+const FIRESTORE_DOC = getFirestoreStateDocumentPath();
 
 let writeQueue: Promise<void> = Promise.resolve();
 let memoryFallbackState: DatabaseState | null = null;
+
+export function getFirestoreStateDocumentPath(
+  demoMode = process.env.KIRANAPRO_DEMO_MODE === "true"
+): string {
+  return demoMode ? "kiranapro_state/demo" : "kiranapro_state/primary";
+}
 
 function ensureStateMigrated(state: DatabaseState): DatabaseState {
   if (!Array.isArray(state.businesses)) state.businesses = [];

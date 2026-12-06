@@ -40,7 +40,10 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     if (typeof body?.demoUserId === "string") {
-      if (process.env.NODE_ENV === "production") {
+      if (
+        process.env.NODE_ENV === "production" &&
+        process.env.KIRANAPRO_DEMO_MODE !== "true"
+      ) {
         throw new HttpError(404, "Demo login is unavailable");
       }
       if (!DEMO_USER_IDS.has(body.demoUserId)) {
