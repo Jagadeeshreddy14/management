@@ -10,13 +10,10 @@ import { getCurrentUserFromSession, handleApiError } from "@/lib/server/api-help
 import { loginSchema } from "@/lib/validation/schemas";
 import { authenticateUser } from "@/lib/server/store-engine";
 import { createSeedDatabaseState } from "@/lib/server/seed";
+import { isPortalLoginRole } from "@/lib/rbac";
 
 const DEMO_USER_IDS = new Set([
   "usr_owner_1",
-  "usr_manager_1",
-  "usr_cashier_1",
-  "usr_inv_1",
-  "usr_delivery_1",
   "usr_customer_1",
 ]);
 
@@ -67,6 +64,9 @@ export async function POST(req: NextRequest) {
     }
 
     const parsed = loginSchema.parse(body);
+    if (!isPortalLoginRole(parsed.expectedRole)) {
+      throw new HttpError(403, "Only Admin and Customer accounts can sign in");
+    }
     const identifier = parsed.identifier || parsed.email || "";
     const user = await mutateDatabaseState((state) =>
       authenticateUser(state, identifier, parsed.password, parsed.expectedRole)

@@ -35,6 +35,7 @@ export default function DeliveryPortalPage() {
   const [message, setMessage] = useState("");
 
   const canAssign = user ? hasPermission(user.role, "delivery:assign") : false;
+  const canExecute = user ? hasPermission(user.role, "delivery:execute") : false;
   const isRider = user?.role === "delivery_person";
 
   const loadDeliveryOrders = async () => {
@@ -408,7 +409,7 @@ export default function DeliveryPortalPage() {
                       )}
 
                     {/* Delivery Rider Execution Controls */}
-                    {isRider && ord.status === "assigned" && (
+                    {(isRider || canExecute) && ord.status === "assigned" && (
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
@@ -433,7 +434,7 @@ export default function DeliveryPortalPage() {
                       </div>
                     )}
 
-                    {isRider && ord.status === "picked_up" && (
+                    {(isRider || canExecute) && ord.status === "picked_up" && (
                       <button
                         type="button"
                         onClick={() =>
@@ -449,7 +450,7 @@ export default function DeliveryPortalPage() {
                       </button>
                     )}
 
-                    {isRider &&
+                    {(isRider || canExecute) &&
                       (ord.status === "picked_up" ||
                         ord.status === "out_for_delivery") && (
                         <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5">

@@ -21,7 +21,12 @@ import {
   updateStoreBranchInState,
   updateStoreDeliverySettingsInState,
 } from "@/lib/server/store-engine";
-import { canAccessRoute, getDefaultRouteForRole } from "@/lib/rbac";
+import {
+  canAccessRoute,
+  getDefaultRouteForRole,
+  hasPermission,
+  isPortalLoginRole,
+} from "@/lib/rbac";
 import { deliveryOrderToInvoiceSale } from "@/lib/invoice";
 import { sendInvoiceEmail, sendOrderMilestoneEmail } from "@/lib/server/email";
 import { getCategoryImageUrl, getProductImageUrl } from "@/lib/product-images";
@@ -387,6 +392,28 @@ describe("KiranaPro POS, FEFO Inventory, Idempotency & Offline Conflicts", () =>
 });
 
 describe("KiranaPro RBAC & Account Security", () => {
+  it("allows Admin to manage all portal areas and execute deliveries", () => {
+    const owner = toSafeUser(createSeedDatabaseState().users[0]);
+    assert.equal(getDefaultRouteForRole(owner.role), "/");
+    assert.equal(hasPermission(owner.role, "delivery:execute"), true);
+    assert.equal(isPortalLoginRole("shop_owner"), true);
+    assert.equal(isPortalLoginRole("customer"), true);
+    assert.equal(isPortalLoginRole("cashier"), false);
+    assert.equal(isPortalLoginRole(undefined), false);
+    for (const route of [
+      "/",
+      "/pos",
+      "/products",
+      "/inventory",
+      "/delivery",
+      "/shop",
+      "/staff",
+      "/settings",
+    ]) {
+      assert.equal(canAccessRoute(owner.role, route), true, `Admin should access ${route}`);
+    }
+  });
+
   it("blocks pending/disabled accounts from login and prevents staff from accessing owner settings", () => {
     const state = createSeedDatabaseState();
     assert.throws(

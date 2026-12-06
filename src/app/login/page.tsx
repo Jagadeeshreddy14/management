@@ -8,42 +8,32 @@ import { useAppStore } from "@/lib/client/session-store";
 import { getDefaultRouteForRole } from "@/lib/rbac";
 import type { UserRole } from "@/types/domain";
 
-const LOGIN_ROLES: Array<{ value: UserRole | "any"; label: string }> = [
-  { value: "any", label: "Auto-detect Role" },
-  { value: "shop_owner", label: "Shop Owner" },
-  { value: "store_manager", label: "Store Manager" },
-  { value: "cashier", label: "Cashier (POS)" },
-  { value: "inventory_staff", label: "Inventory Staff" },
-  { value: "delivery_person", label: "Delivery Person" },
+const LOGIN_ROLES: Array<{ value: "shop_owner" | "customer"; label: string }> = [
+  { value: "shop_owner", label: "Admin" },
   { value: "customer", label: "Customer" },
 ];
 
 const DEMO_ACCOUNTS: Array<{
   id: string;
-  role: UserRole;
   label: string;
   name: string;
   badge: string;
 }> = [
-  { id: "usr_owner_1", role: "shop_owner", label: "Shop Owner", name: "Rajesh Sharma", badge: "Full ERP" },
-  { id: "usr_manager_1", role: "store_manager", label: "Store Manager", name: "Priya Nair", badge: "Operations" },
-  { id: "usr_cashier_1", role: "cashier", label: "Cashier", name: "Karthik Gowda", badge: "POS" },
-  { id: "usr_inv_1", role: "inventory_staff", label: "Inventory Staff", name: "Suresh Verma", badge: "Stock" },
-  { id: "usr_delivery_1", role: "delivery_person", label: "Delivery Person", name: "Vikram Singh", badge: "Rider" },
-  { id: "usr_customer_1", role: "customer", label: "Customer", name: "Ramesh Kulkarni", badge: "Shop" },
+  { id: "usr_owner_1", label: "Admin", name: "Rajesh Sharma", badge: "All management portals" },
+  { id: "usr_customer_1", label: "Customer", name: "Ramesh Kulkarni", badge: "Online shop" },
 ];
 
 export default function LoginPage() {
   const router = useRouter();
   const refreshSession = useAppStore((s) => s.refreshSession);
   const demoAppUrl = process.env.NEXT_PUBLIC_DEMO_APP_URL;
-  const [selectedRole, setSelectedRole] = useState<UserRole | "any">("any");
+  const [selectedRole, setSelectedRole] = useState<UserRole>("shop_owner");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const handleRolePresetChange = (role: UserRole | "any") => {
+  const handleRolePresetChange = (role: UserRole) => {
     setSelectedRole(role);
     setError("");
   };
@@ -59,7 +49,7 @@ export default function LoginPage() {
         body: JSON.stringify({
           identifier,
           password,
-          expectedRole: selectedRole === "any" ? undefined : selectedRole,
+          expectedRole: selectedRole,
         }),
       });
       const data = await res.json();
@@ -132,7 +122,7 @@ export default function LoginPage() {
             Sign In — KiranaPro
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Owner, Store Staff, Delivery Personnel &amp; Customer Portal
+            Admin management workspace &amp; Customer storefront
           </p>
         </div>
 
@@ -146,9 +136,9 @@ export default function LoginPage() {
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                Login As Role
+                Sign in as
               </label>
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-1.5">
                 {LOGIN_ROLES.map((r) => (
                   <button
                     key={r.value}
@@ -200,7 +190,7 @@ export default function LoginPage() {
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-teal-800 disabled:opacity-60"
             >
               <KeyRound className="h-4 w-4" />
-              {submitting ? "Verifying Role & Signing In…" : "Sign In"}
+              {submitting ? "Signing In…" : "Sign In"}
             </button>
           </form>
           {(process.env.NODE_ENV !== "production" || demoAppUrl) && (
@@ -208,7 +198,7 @@ export default function LoginPage() {
               <div className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 Demo logins · Password: Kirana@123
               </div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <div className="grid grid-cols-2 gap-2">
                 {DEMO_ACCOUNTS.map((account) => (
                   <button
                     key={account.id}
@@ -229,7 +219,7 @@ export default function LoginPage() {
         </div>
 
         <p className="text-center text-xs text-slate-600">
-          New store owner, staff, delivery partner, or customer?{" "}
+          New admin or customer?{" "}
           <Link
             href="/register"
             className="inline-flex items-center gap-1 font-semibold text-teal-700 hover:underline"

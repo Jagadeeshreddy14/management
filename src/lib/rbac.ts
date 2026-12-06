@@ -62,6 +62,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "sync:manage",
     "delivery:view",
     "delivery:assign",
+    "delivery:execute",
     "storefront:view",
   ],
   store_manager: [
@@ -116,10 +117,16 @@ export function hasPermission(role: UserRole, permission: Permission): boolean {
   return ROLE_PERMISSIONS[role]?.includes(permission) ?? false;
 }
 
+export function isPortalLoginRole(
+  role: UserRole | undefined
+): role is "shop_owner" | "customer" {
+  return role === "shop_owner" || role === "customer";
+}
+
 export function getRoleLabel(role: UserRole): string {
   const labels: Record<UserRole, string> = {
     super_admin: "Super Admin",
-    shop_owner: "Shop Owner",
+    shop_owner: "Admin",
     store_manager: "Store Manager",
     cashier: "Cashier",
     inventory_staff: "Inventory Staff",

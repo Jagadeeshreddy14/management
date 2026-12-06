@@ -3,6 +3,7 @@
 Demo logins are shown on the live login page only when `NEXT_PUBLIC_DEMO_APP_URL`
 is set. Set it to the URL of a separate deployment of this app, then redeploy the
 live app so the public environment variable is included in its build.
+The login page exposes only the Admin and Customer demo accounts.
 
 On the demo deployment, set:
 

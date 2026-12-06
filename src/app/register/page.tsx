@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Store, UserPlus } from "lucide-react";
+import { Store, UserPlus } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
 import { getDefaultRouteForRole } from "@/lib/rbac";
 import type { UserRole } from "@/types/domain";
@@ -23,9 +23,7 @@ export default function RegisterPage() {
   const [businessCity, setBusinessCity] = useState("");
   const [businessState, setBusinessState] = useState("");
   const [businessPincode, setBusinessPincode] = useState("");
-  const [vehicleNumber, setVehicleNumber] = useState("");
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -52,7 +50,6 @@ export default function RegisterPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    setNotice("");
     setSubmitting(true);
     try {
       const res = await fetch("/api/auth/register", {
@@ -69,21 +66,11 @@ export default function RegisterPage() {
           businessCity: role === "shop_owner" ? businessCity : undefined,
           businessState: role === "shop_owner" ? businessState : undefined,
           businessPincode: role === "shop_owner" ? businessPincode : undefined,
-          vehicleNumber: role === "delivery_person" ? vehicleNumber : undefined,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
         setError(data.details?.join(", ") || data.error || "Registration failed");
-        return;
-      }
-
-      if (data.user?.status === "pending_approval") {
-        setNotice(
-          `Your ${
-            role === "delivery_person" ? "Delivery Person" : "Staff"
-          } account is created and awaiting shop owner approval in Staff Management.`
-        );
         return;
       }
 
@@ -108,27 +95,13 @@ export default function RegisterPage() {
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             {setupRequired
-              ? "Create the first owner account to get your workspace started."
-              : "Register as a customer, delivery partner, store staff member, or shop owner."}
+              ? "Create the first Admin account to get your workspace started."
+              : "Create a Customer account to shop online."}
           </p>
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          {notice ? (
-            <div className="space-y-4">
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
-                {notice}
-              </div>
-              <Link
-                href="/login"
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800"
-              >
-                <ArrowLeft className="h-4 w-4" />
-                Back to Sign In
-              </Link>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="space-y-3.5">
+          <form onSubmit={handleSubmit} className="space-y-3.5">
               {error && (
                 <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
                   {error}
@@ -137,29 +110,15 @@ export default function RegisterPage() {
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Account Role
+                  Account Type
                 </label>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as UserRole)}
-                  disabled={!setupChecked || submitting}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-teal-600"
-                >
-                  {!setupChecked ? (
-                    <option value="shop_owner">Checking setup…</option>
-                  ) : setupRequired ? (
-                    <option value="shop_owner">First Shop Owner</option>
-                  ) : (
-                    <>
-                      <option value="customer">Customer</option>
-                      <option value="delivery_person">Delivery Person (Requires Owner Approval)</option>
-                      <option value="cashier">Cashier (Requires Owner Approval)</option>
-                      <option value="inventory_staff">Inventory Staff (Requires Owner Approval)</option>
-                      <option value="store_manager">Store Manager (Requires Owner Approval)</option>
-                      <option value="shop_owner">Shop Owner (New Business)</option>
-                    </>
-                  )}
-                </select>
+                <div className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-700">
+                  {!setupChecked
+                    ? "Checking setup…"
+                    : setupRequired
+                    ? "Admin (first account)"
+                    : "Customer"}
+                </div>
               </div>
 
               {role === "shop_owner" && (
@@ -178,22 +137,6 @@ export default function RegisterPage() {
                     <input type="text" required inputMode="numeric" maxLength={6} pattern="[0-9]{6}" value={businessPincode} onChange={(e) => setBusinessPincode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit PIN" aria-label="Business PIN code" className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-mono outline-none focus:border-teal-600" />
                   </div>
                 </>
-              )}
-
-              {role === "delivery_person" && (
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Vehicle Number
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={vehicleNumber}
-                    onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
-                    placeholder="e.g. KA-03-EQ-4821"
-                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm uppercase outline-none focus:border-teal-600"
-                  />
-                </div>
               )}
 
               <div>
@@ -255,14 +198,13 @@ export default function RegisterPage() {
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={!setupChecked || submitting}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
               >
                 <UserPlus className="h-4 w-4" />
                 {submitting ? "Creating…" : "Create Account"}
               </button>
-            </form>
-          )}
+          </form>
         </div>
 
         <p className="text-center text-xs text-slate-600">
