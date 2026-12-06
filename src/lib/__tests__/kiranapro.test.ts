@@ -30,7 +30,6 @@ import {
   canAccessRoute,
   getDefaultRouteForRole,
   hasPermission,
-  isPortalLoginRole,
 } from "@/lib/rbac";
 import { adminBootstrapSchema, registerSchema } from "@/lib/validation/schemas";
 import { deliveryOrderToInvoiceSale } from "@/lib/invoice";
@@ -516,10 +515,6 @@ describe("KiranaPro RBAC & Account Security", () => {
     const owner = toSafeUser(createSeedDatabaseState().users[0]);
     assert.equal(getDefaultRouteForRole(owner.role), "/");
     assert.equal(hasPermission(owner.role, "delivery:execute"), true);
-    assert.equal(isPortalLoginRole("shop_owner"), true);
-    assert.equal(isPortalLoginRole("customer"), true);
-    assert.equal(isPortalLoginRole("cashier"), false);
-    assert.equal(isPortalLoginRole(undefined), false);
     for (const route of [
       "/",
       "/pos",
@@ -564,23 +559,21 @@ describe("KiranaPro RBAC & Account Security", () => {
     assert.equal(assertAuthorized(owner, "settings:manage").id, owner.id);
   });
 
-  it("enforces role-based login (email or mobile + expectedRole), route guards, customer orders, and OTP delivery", () => {
+  it("signs in active accounts by credentials and routes each role to its portal", () => {
     const state = createSeedDatabaseState();
 
-    // Role mismatch rejected
-    assert.throws(
-      () => authenticateUser(state, "customer@kiranapro.in", "Kirana@123", "cashier"),
-      /Role mismatch/
-    );
+    const cashierAccount = state.users.find((user) => user.id === "usr_cashier_1")!;
+    const authenticatedCashier = authenticateUser(state, cashierAccount.email, "Kirana@123");
+    assert.equal(authenticatedCashier.role, "cashier");
+    assert.equal(getDefaultRouteForRole(authenticatedCashier.role), "/pos");
 
-    // Mobile login works for delivery person and customer
-    const rider = authenticateUser(state, "9845066778", "Kirana@123", "delivery_person");
+    const rider = authenticateUser(state, "9845066778", "Kirana@123");
     assert.equal(rider.role, "delivery_person");
     assert.equal(getDefaultRouteForRole(rider.role), "/delivery");
     assert.equal(canAccessRoute(rider.role, "/delivery"), true);
     assert.equal(canAccessRoute(rider.role, "/settings"), false);
 
-    const customer = authenticateUser(state, "9900112233", "Kirana@123", "customer");
+    const customer = authenticateUser(state, "9900112233", "Kirana@123");
     assert.equal(customer.role, "customer");
     assert.equal(getDefaultRouteForRole(customer.role), "/shop");
     assert.equal(canAccessRoute(customer.role, "/shop"), true);

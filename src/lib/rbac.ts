@@ -117,12 +117,6 @@ export function hasPermission(role: UserRole, permission: Permission): boolean {
   return ROLE_PERMISSIONS[role]?.includes(permission) ?? false;
 }
 
-export function isPortalLoginRole(
-  role: UserRole | undefined
-): role is "shop_owner" | "customer" {
-  return role === "shop_owner" || role === "customer";
-}
-
 export function getRoleLabel(role: UserRole): string {
   const labels: Record<UserRole, string> = {
     super_admin: "Super Admin",
