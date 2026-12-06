@@ -15,12 +15,19 @@ import {
 } from "@/lib/server/payments";
 import { HttpError } from "@/lib/server/auth";
 import { createPhonePeCheckout, getPhonePeConfig } from "@/lib/server/phonepe";
+import { isDeliveryLocationServiceable } from "@/lib/delivery-coverage";
 
 const createOrderPaymentSchema = z.union([
   z.object({
     purpose: z.literal("subscription"),
     storeId: z.string().min(1),
     deliveryZipcode: z.string().regex(/^\d{5,6}$/),
+    customerLocation: z
+      .object({
+        latitude: z.number().min(-90).max(90),
+        longitude: z.number().min(-180).max(180),
+      })
+      .optional(),
     productId: z.string().min(1),
     quantity: z.number().int().positive(),
     frequency: z.enum(["daily", "weekly", "monthly"]),
@@ -29,6 +36,12 @@ const createOrderPaymentSchema = z.union([
     purpose: z.literal("order").optional(),
     storeId: z.string().min(1),
     deliveryZipcode: z.string().regex(/^\d{5,6}$/, "Valid 5 or 6 digit zipcode required"),
+    customerLocation: z
+      .object({
+        latitude: z.number().min(-90).max(90),
+        longitude: z.number().min(-180).max(180),
+      })
+      .optional(),
     couponCode: z.string().max(32).optional(),
     items: z
       .array(
@@ -54,11 +67,20 @@ export async function POST(req: NextRequest) {
     let amountPaise: number;
 
     if (parsed.purpose === "subscription") {
-      const isServiceable =
-        !store?.restrictDeliveryToZipcodes ||
-        store.serviceableZipcodes.some(
-          (zipcode) => zipcode.isActive && zipcode.code === parsed.deliveryZipcode
-        );
+      const isServiceable = Boolean(
+        store &&
+          isDeliveryLocationServiceable({
+            zipcode: parsed.deliveryZipcode,
+            restrictDeliveryToZipcodes: store.restrictDeliveryToZipcodes,
+            serviceableZipcodes: store.serviceableZipcodes ?? [],
+            storeLocation:
+              store.latitude !== undefined && store.longitude !== undefined
+                ? { latitude: store.latitude, longitude: store.longitude }
+                : undefined,
+            customerLocation: parsed.customerLocation,
+            radiusKm: store.deliverySettings?.radiusKm,
+          })
+      );
       if (!isServiceable) {
         throw new HttpError(400, `Delivery is not available in zipcode ${parsed.deliveryZipcode}`);
       }
@@ -78,6 +100,7 @@ export async function POST(req: NextRequest) {
       const quote = calculateOnlineOrderQuoteInState(state, user, {
         storeId,
         deliveryZipcode: parsed.deliveryZipcode,
+        customerLocation: parsed.customerLocation,
         couponCode: parsed.couponCode,
         items: parsed.items,
       });

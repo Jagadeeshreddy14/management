@@ -11,6 +11,10 @@ import {
 } from "lucide-react";
 import type LType from "leaflet";
 import type { ServiceableZipcode } from "@/types/domain";
+import {
+  getDistanceKm,
+  isDeliveryLocationServiceable,
+} from "@/lib/delivery-coverage";
 
 interface SearchResult {
   displayName: string;
@@ -29,6 +33,9 @@ interface MapLocationPickerModalProps {
   branchName?: string;
   restrictDeliveryToZipcodes?: boolean;
   serviceableZipcodes?: ServiceableZipcode[];
+  storeLatitude?: number;
+  storeLongitude?: number;
+  deliveryRadiusKm?: number;
   onConfirm: (selection: {
     latitude: number;
     longitude: number;
@@ -46,13 +53,26 @@ export function MapLocationPickerModal({
   branchName = "Store",
   restrictDeliveryToZipcodes = true,
   serviceableZipcodes = [],
+  storeLatitude,
+  storeLongitude,
+  deliveryRadiusKm = 20,
   onConfirm,
   onClose,
 }: MapLocationPickerModalProps) {
   const hasInitialLocation =
     Number.isFinite(initialLat) && Number.isFinite(initialLon);
-  const mapLat = hasInitialLocation ? initialLat! : 20.5937;
-  const mapLon = hasInitialLocation ? initialLon! : 78.9629;
+  const hasStoreLocation =
+    Number.isFinite(storeLatitude) && Number.isFinite(storeLongitude);
+  const mapLat = hasInitialLocation
+    ? initialLat!
+    : hasStoreLocation
+      ? storeLatitude!
+      : 20.5937;
+  const mapLon = hasInitialLocation
+    ? initialLon!
+    : hasStoreLocation
+      ? storeLongitude!
+      : 78.9629;
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LType.Map | null>(null);
   const markerRef = useRef<LType.Marker | null>(null);
@@ -114,7 +134,7 @@ export function MapLocationPickerModal({
 
       const map = L.map(mapContainerRef.current, {
         center: [mapLat, mapLon],
-        zoom: hasInitialLocation ? 15 : 5,
+        zoom: hasInitialLocation || hasStoreLocation ? 15 : 5,
       });
 
       L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -307,7 +327,26 @@ export function MapLocationPickerModal({
 
   const activeZips = serviceableZipcodes.filter((z) => z.isActive);
   const matchedZip = activeZips.find((z) => z.code === zipcode.trim());
-  const isZipServiceable = !restrictDeliveryToZipcodes || Boolean(matchedZip);
+  const storeLocation =
+    storeLatitude !== undefined && storeLongitude !== undefined
+      ? { latitude: storeLatitude, longitude: storeLongitude }
+      : undefined;
+  const effectiveRadiusKm =
+    Number.isFinite(deliveryRadiusKm) && deliveryRadiusKm >= 0
+      ? deliveryRadiusKm
+      : 20;
+  const customerLocation = { latitude: lat, longitude: lon };
+  const customerDistanceKm = getDistanceKm(storeLocation, customerLocation);
+  const isWithinRadius =
+    customerDistanceKm !== null && customerDistanceKm <= effectiveRadiusKm;
+  const isZipServiceable = isDeliveryLocationServiceable({
+    zipcode,
+    restrictDeliveryToZipcodes,
+    serviceableZipcodes,
+    storeLocation,
+    customerLocation,
+    radiusKm: effectiveRadiusKm,
+  });
 
   return (
     <div className="fixed inset-0 z-[1600] flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs">
@@ -446,17 +485,23 @@ export function MapLocationPickerModal({
                   <>
                     <CheckCircle2 className="h-4 w-4 shrink-0" />
                     <span>
-                      {zipcode
-                        ? `Serviceable by ${branchName} (${zipcode})`
-                        : `Select or enter a zipcode served by ${branchName}`}
+                      {isWithinRadius
+                        ? zipcode
+                          ? `Within ${effectiveRadiusKm} km of ${branchName} (${customerDistanceKm?.toFixed(1)} km)`
+                          : `Within ${effectiveRadiusKm} km of ${branchName}; enter a PIN code`
+                        : zipcode
+                          ? `Serviceable by ${branchName} (${zipcode})`
+                          : `Select or enter a zipcode served by ${branchName}`}
                     </span>
                   </>
                 ) : (
                   <>
                     <AlertTriangle className="h-4 w-4 shrink-0" />
                     <span>
-                      Zipcode {zipcode} is outside {branchName}&apos;s delivery area (
-                      {activeZips.map((z) => z.code).join(", ") || "None"})
+                      {customerDistanceKm !== null
+                        ? `${customerDistanceKm.toFixed(1)} km from ${branchName}; delivery radius is ${effectiveRadiusKm} km. Supported PINs: `
+                        : `Zipcode ${zipcode} is not available from ${branchName}. Supported PINs: `}
+                      {activeZips.map((z) => z.code).join(", ") || "None"}
                     </span>
                   </>
                 )}

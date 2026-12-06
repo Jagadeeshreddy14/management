@@ -10,6 +10,7 @@ import {
 } from "@/lib/server/password-reset";
 import {
   authenticateUser,
+  calculateOnlineOrderQuoteInState,
   createOnlineDeliveryOrderInState,
   createSaleInState,
   createStoreBranchInState,
@@ -557,6 +558,31 @@ describe("KiranaPro RBAC & Account Security", () => {
     assert.throws(
       () => authenticateUser(state, "rider.pending@kiranapro.in", "Password@1", "delivery_person"),
       /awaiting shop owner approval/
+    );
+
+    const store = state.stores.find((item) => item.id === "store_indiranagar")!;
+    const withinRadiusQuote = calculateOnlineOrderQuoteInState(state, customer, {
+      storeId: store.id,
+      deliveryZipcode: "560099",
+      customerLocation: {
+        latitude: store.latitude + 0.01,
+        longitude: store.longitude,
+      },
+      items: [{ productId: "prod_tata_tea", quantity: 1 }],
+    });
+    assert.equal(withinRadiusQuote.cleanZip, "560099");
+    assert.throws(
+      () =>
+        calculateOnlineOrderQuoteInState(state, customer, {
+          storeId: store.id,
+          deliveryZipcode: "560099",
+          customerLocation: {
+            latitude: store.latitude + 0.3,
+            longitude: store.longitude,
+          },
+          items: [{ productId: "prod_tata_tea", quantity: 1 }],
+        }),
+      /outside its 20 km delivery radius/
     );
 
     // Unserviceable zipcode rejected when restrictDeliveryToZipcodes is active

@@ -42,6 +42,10 @@ import {
 } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
 import { formatINR } from "@/lib/money";
+import {
+  getDistanceKm,
+  isDeliveryLocationServiceable,
+} from "@/lib/delivery-coverage";
 import type {
   Business,
   Category,
@@ -271,9 +275,39 @@ export default function CustomerShopPage() {
 
   const isZipServiceable = useMemo(() => {
     if (!currentBranch) return true;
-    if (!currentBranch.restrictDeliveryToZipcodes) return true;
-    return Boolean(matchedZipcode);
-  }, [currentBranch, matchedZipcode]);
+    return isDeliveryLocationServiceable({
+      zipcode: deliveryZipcode,
+      restrictDeliveryToZipcodes: currentBranch.restrictDeliveryToZipcodes,
+      serviceableZipcodes: currentBranch.serviceableZipcodes ?? [],
+      storeLocation:
+        currentBranch.latitude !== undefined &&
+        currentBranch.longitude !== undefined
+          ? {
+              latitude: currentBranch.latitude,
+              longitude: currentBranch.longitude,
+            }
+          : undefined,
+      customerLocation,
+      radiusKm: currentBranch.deliverySettings?.radiusKm,
+    });
+  }, [currentBranch, deliveryZipcode, customerLocation]);
+
+  const customerDistanceKm = useMemo(
+    () =>
+      currentBranch
+        ? getDistanceKm(
+            currentBranch.latitude !== undefined &&
+              currentBranch.longitude !== undefined
+              ? {
+                  latitude: currentBranch.latitude,
+                  longitude: currentBranch.longitude,
+                }
+              : undefined,
+            customerLocation
+          )
+        : null,
+    [currentBranch, customerLocation]
+  );
 
   const handleDetectLiveLocation = () => {
     if (!("geolocation" in navigator)) {
@@ -554,6 +588,7 @@ export default function CustomerShopPage() {
           body: JSON.stringify({
             storeId: activeStoreId || branches[0]?.id,
             deliveryZipcode: deliveryZipcode.trim(),
+            customerLocation: customerLocation ?? undefined,
             couponCode: appliedCoupon || undefined,
             items: cartItems.map((c) => ({
               productId: c.product.id,
@@ -666,6 +701,7 @@ export default function CustomerShopPage() {
           purpose: "subscription",
           storeId: activeStoreId || branches[0]?.id,
           deliveryZipcode: deliveryZipcode.trim(),
+          customerLocation: customerLocation ?? undefined,
           productId: detailProduct.id,
           quantity: subQty,
           frequency: subFreq,
@@ -1010,13 +1046,18 @@ export default function CustomerShopPage() {
                 {isZipServiceable ? (
                   <>
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    Delivery available in {deliveryZipcode}
-                    {matchedZipcode ? ` (${matchedZipcode.areaName})` : ""}
+                    {customerDistanceKm !== null &&
+                    customerDistanceKm <= (currentBranch?.deliverySettings?.radiusKm ?? 20)
+                      ? `Within ${currentBranch?.deliverySettings?.radiusKm ?? 20} km of ${currentBranch?.name} (${customerDistanceKm.toFixed(1)} km)`
+                      : `Delivery available in ${deliveryZipcode}${
+                          matchedZipcode ? ` (${matchedZipcode.areaName})` : ""
+                        }`}
                   </>
                 ) : (
                   <>
                     <AlertTriangle className="h-3.5 w-3.5" />
-                    Unavailable in {deliveryZipcode}. Try:{" "}
+                    Not available in {deliveryZipcode}. Choose a map location within{" "}
+                    {currentBranch?.deliverySettings?.radiusKm ?? 20} km or try:{" "}
                     {activeZipcodes.map((z) => z.code).join(", ") || "None"}
                   </>
                 )}
@@ -2616,6 +2657,9 @@ export default function CustomerShopPage() {
           branchName={currentBranch?.name || "Pavan Traders"}
           restrictDeliveryToZipcodes={currentBranch?.restrictDeliveryToZipcodes ?? true}
           serviceableZipcodes={currentBranch?.serviceableZipcodes ?? []}
+          storeLatitude={currentBranch?.latitude}
+          storeLongitude={currentBranch?.longitude}
+          deliveryRadiusKm={currentBranch?.deliverySettings?.radiusKm}
           onConfirm={(sel) => {
             setCustomerLocation({ latitude: sel.latitude, longitude: sel.longitude });
             setDeliveryAddress(sel.address);
@@ -2638,6 +2682,9 @@ export default function CustomerShopPage() {
           branchName={currentBranch?.name || "Pavan Traders"}
           restrictDeliveryToZipcodes={currentBranch?.restrictDeliveryToZipcodes ?? true}
           serviceableZipcodes={currentBranch?.serviceableZipcodes ?? []}
+          storeLatitude={currentBranch?.latitude}
+          storeLongitude={currentBranch?.longitude}
+          deliveryRadiusKm={currentBranch?.deliverySettings?.radiusKm}
           onConfirm={(selection) => {
             setNewAddrText(selection.address);
             setNewAddrZip(selection.zipcode);

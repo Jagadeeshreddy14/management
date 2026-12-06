@@ -19,6 +19,10 @@ import type {
 import type { DatabaseState } from "@/lib/server/seed";
 import { calculateBillTotals, calculateLineAmounts } from "@/lib/money";
 import { HttpError, hashPassword, toSafeUser, verifyPassword } from "@/lib/server/auth";
+import {
+  getDistanceKm,
+  isDeliveryLocationServiceable,
+} from "@/lib/delivery-coverage";
 import { getRoleLabel, hasPermission } from "@/lib/rbac";
 import { verifyPaymentProofToken } from "@/lib/server/payments";
 
@@ -1198,6 +1202,7 @@ export function calculateOnlineOrderQuoteInState(
   input: {
     storeId: string;
     deliveryZipcode: string;
+    customerLocation?: { latitude: number; longitude: number };
     couponCode?: string;
     items: Array<{ productId: string; quantity: number }>;
   }
@@ -1218,7 +1223,30 @@ export function calculateOnlineOrderQuoteInState(
   const activeZipMatch = (store.serviceableZipcodes ?? []).find(
     (z) => z.code === cleanZip && z.isActive
   );
-  if (store.restrictDeliveryToZipcodes && !activeZipMatch) {
+  const isServiceable = isDeliveryLocationServiceable({
+    zipcode: cleanZip,
+    restrictDeliveryToZipcodes: store.restrictDeliveryToZipcodes,
+    serviceableZipcodes: store.serviceableZipcodes ?? [],
+    storeLocation:
+      store.latitude !== undefined && store.longitude !== undefined
+        ? { latitude: store.latitude, longitude: store.longitude }
+        : undefined,
+    customerLocation: input.customerLocation,
+    radiusKm: store.deliverySettings?.radiusKm,
+  });
+  if (!isServiceable) {
+    const distanceKm = getDistanceKm(
+      store.latitude !== undefined && store.longitude !== undefined
+        ? { latitude: store.latitude, longitude: store.longitude }
+        : undefined,
+      input.customerLocation
+    );
+    if (distanceKm !== null) {
+      throw new HttpError(
+        400,
+        `Delivery location is ${distanceKm.toFixed(1)} km from ${store.name}, outside its ${store.deliverySettings?.radiusKm ?? 20} km delivery radius`
+      );
+    }
     const allowedList = (store.serviceableZipcodes ?? [])
       .filter((z) => z.isActive)
       .map((z) => z.code)
@@ -1972,12 +2000,18 @@ export function updateCustomerAccountInState(
         branch.acceptsOrders
     );
     if (!store) throw new HttpError(404, "Subscription store is unavailable");
-    if (
-      store.restrictDeliveryToZipcodes &&
-      !store.serviceableZipcodes.some(
-        (zipcode) => zipcode.isActive && zipcode.code === input.deliveryZipcode.trim()
-      )
-    ) {
+    const isServiceable = isDeliveryLocationServiceable({
+      zipcode: input.deliveryZipcode,
+      restrictDeliveryToZipcodes: store.restrictDeliveryToZipcodes,
+      serviceableZipcodes: store.serviceableZipcodes ?? [],
+      storeLocation:
+        store.latitude !== undefined && store.longitude !== undefined
+          ? { latitude: store.latitude, longitude: store.longitude }
+          : undefined,
+      customerLocation: input.customerLocation,
+      radiusKm: store.deliverySettings?.radiusKm,
+    });
+    if (!isServiceable) {
       throw new HttpError(
         400,
         `Delivery is not available in zipcode ${input.deliveryZipcode.trim()}`
