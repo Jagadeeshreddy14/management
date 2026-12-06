@@ -20,13 +20,10 @@ export async function POST(req: NextRequest) {
     const parsed = registerSchema.parse(body);
 
     const user = await mutateDatabaseState((state) => {
-      const requiredRole = state.businesses.length === 0 ? "shop_owner" : "customer";
-      if (parsed.role !== requiredRole) {
+      if (state.businesses.length === 0) {
         throw new HttpError(
-          403,
-          requiredRole === "shop_owner"
-            ? "The first account must be the Admin account"
-            : "Only Customer accounts can register"
+          503,
+          "Customer registration is unavailable until an Admin sets up the shop"
         );
       }
       return registerUserAccount(state, parsed);

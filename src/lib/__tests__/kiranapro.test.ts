@@ -37,6 +37,7 @@ import { getCategoryImageUrl, getProductImageUrl } from "@/lib/product-images";
 import { generateQrMatrix } from "@/lib/qr";
 import { buildCustomerWhatsAppAlertUrl } from "@/lib/notifications";
 import { getFirestoreStateDocumentPath } from "@/lib/server/repository";
+import { registerSchema } from "@/lib/validation/schemas";
 import {
   createPhonePeMerchantOrderId,
   signPaymentProofToken,
@@ -88,6 +89,23 @@ describe("Fresh workspace bootstrap", () => {
     assert.equal(state.businesses[0].pincode, "411001");
     assert.equal(state.stores[0].latitude, undefined);
     assert.equal(state.stores[0].longitude, undefined);
+  });
+});
+
+describe("Customer-only registration", () => {
+  it("defaults public signup to customer and rejects Admin registration", () => {
+    const customerInput = {
+      name: "New Customer",
+      email: "customer@example.test",
+      phone: "9876543210",
+      password: "secure-pass",
+    };
+
+    assert.equal(registerSchema.parse(customerInput).role, "customer");
+    assert.equal(
+      registerSchema.safeParse({ ...customerInput, role: "shop_owner" }).success,
+      false
+    );
   });
 });
 

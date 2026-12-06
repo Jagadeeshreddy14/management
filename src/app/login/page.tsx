@@ -227,7 +227,7 @@ export default function LoginPage() {
         </div>
 
         <p className="text-center text-xs text-slate-600">
-          New admin or customer?{" "}
+          New customer?{" "}
           <Link
             href="/register"
             className="inline-flex items-center gap-1 font-semibold text-teal-700 hover:underline"

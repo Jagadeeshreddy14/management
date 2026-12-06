@@ -56,31 +56,7 @@ export const registerSchema = z.object({
   email: z.string().email(),
   phone: z.string().regex(/^[6-9]\d{9}$/, "Enter valid 10-digit Indian mobile number"),
   password: z.string().min(6),
-  role: userRoleSchema.default("cashier"),
-  businessName: z.string().min(2).max(120).optional(),
-  businessAddress: z.string().min(5).max(240).optional(),
-  businessCity: z.string().min(2).max(80).optional(),
-  businessState: z.string().min(2).max(80).optional(),
-  businessPincode: z.string().regex(/^\d{6}$/).optional(),
-  vehicleNumber: z.string().max(30).optional(),
-  storeId: z.string().optional(),
-}).superRefine((value, ctx) => {
-  if (value.role !== "shop_owner") return;
-  for (const [field, label] of [
-    ["businessName", "Business name"],
-    ["businessAddress", "Business address"],
-    ["businessCity", "City"],
-    ["businessState", "State"],
-    ["businessPincode", "6-digit business PIN code"],
-  ] as const) {
-    if (!value[field]) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: [field],
-        message: `${label} is required for shop owner setup`,
-      });
-    }
-  }
+  role: z.literal("customer").default("customer"),
 });
 
 export const businessSettingsSchema = z.object({
