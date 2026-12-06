@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "leaflet/dist/leaflet.css";
+@import "maplibre-gl/dist/maplibre-gl.css";
 
 /* Keep Leaflet internal panes isolated inside their map container so modals & headers always stay above */
 .leaflet-container {
