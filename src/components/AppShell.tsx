@@ -53,6 +53,8 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/settings", label: "Settings", icon: Settings, permission: "settings:view" },
 ];
 
+const MOBILE_NAV_HREFS = ["/", "/pos", "/inventory", "/delivery"];
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -141,6 +143,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const visibleNav = NAV_ITEMS.filter((item) => hasPermission(user.role, item.permission));
+  const activeNavHref = visibleNav
+    .filter((item) =>
+      item.href === "/"
+        ? pathname === "/"
+        : pathname === item.href || pathname.startsWith(`${item.href}/`)
+    )
+    .sort((a, b) => b.href.length - a.href.length)[0]?.href;
+  const mobileNavItems = visibleNav.filter((item) => MOBILE_NAV_HREFS.includes(item.href));
   const accessibleBranches =
     user.role === "shop_owner" || user.role === "super_admin"
       ? branches
@@ -156,7 +166,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   // Dedicated clean wrapper for Customer Storefront & Standalone Express Scanner Website
-  if (user.role === "customer" || pathname.startsWith("/scan")) {
+  if (user.role === "customer") {
     return (
       <div className="min-h-screen bg-[#F4F7F4] text-[#202820]">
         {children}
@@ -167,7 +177,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 lg:flex-row">
       {/* Desktop / Laptop Sidebar (1024px+) */}
-      <aside className="no-print hidden lg:flex lg:w-64 lg:flex-col lg:border-r lg:border-slate-200 lg:bg-white">
+      <aside className="no-print sticky top-0 hidden h-screen shrink-0 lg:flex lg:w-64 lg:flex-col lg:border-r lg:border-slate-200 lg:bg-white">
         <div className="flex h-16 items-center gap-3 border-b border-slate-200 px-5">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-700 font-bold text-white shadow-sm">
             K
@@ -182,11 +192,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1 p-3">
+        <nav aria-label="Primary navigation" className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
           {visibleNav.map((item) => {
             const Icon = item.icon;
-            const active =
-              item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+            const active = item.href === activeNavHref;
             return (
               <Link
                 key={item.href}
@@ -231,6 +240,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
+              aria-expanded={mobileMenuOpen}
               className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
               aria-label="Open navigation menu"
             >
@@ -351,6 +361,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                aria-label="Close navigation menu"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -375,11 +386,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             )}
 
-            <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+            <nav aria-label="Primary navigation" className="flex-1 space-y-1 overflow-y-auto p-3">
               {visibleNav.map((item) => {
                 const Icon = item.icon;
-                const active =
-                  item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+                const active = item.href === activeNavHref;
                 return (
                   <Link
                     key={item.href}
@@ -421,10 +431,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Mobile Bottom Navigation (320-1023px) */}
       <nav className="no-print fixed inset-x-0 bottom-0 z-30 flex h-15 items-center justify-around border-t border-slate-200 bg-white lg:hidden">
-        {visibleNav.slice(0, 5).map((item) => {
+        {mobileNavItems.map((item) => {
           const Icon = item.icon;
-          const active =
-            item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+          const active = item.href === activeNavHref;
           return (
             <Link
               key={item.href}
@@ -438,6 +447,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
           );
         })}
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          aria-expanded={mobileMenuOpen}
+          aria-label="Open all navigation links"
+          className="flex flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold text-slate-500 hover:text-teal-700"
+        >
+          <Menu className="h-5 w-5" />
+          <span>More</span>
+        </button>
       </nav>
     </div>
   );
