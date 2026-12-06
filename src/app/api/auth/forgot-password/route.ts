@@ -9,14 +9,18 @@ import { requestPasswordResetSchema } from "@/lib/validation/schemas";
 const genericResponse = {
   message: "If an account exists for that email, password reset instructions will be sent.",
 };
+const DEFAULT_PRODUCTION_APP_URL = "https://management-5a38.onrender.com";
 
 function getApplicationOrigin(req: NextRequest): string {
   const configuredUrl = process.env.APP_BASE_URL?.trim();
-  if (!configuredUrl && process.env.NODE_ENV === "production") {
-    throw new HttpError(503, "Password recovery is not configured");
-  }
-
-  const url = new URL(configuredUrl || req.nextUrl.origin);
+  const renderUrl = process.env.RENDER_EXTERNAL_URL?.trim();
+  const applicationUrl =
+    configuredUrl ||
+    renderUrl ||
+    (process.env.NODE_ENV === "production"
+      ? DEFAULT_PRODUCTION_APP_URL
+      : req.nextUrl.origin);
+  const url = new URL(applicationUrl);
   if (
     (url.protocol !== "http:" && url.protocol !== "https:") ||
     url.username ||
