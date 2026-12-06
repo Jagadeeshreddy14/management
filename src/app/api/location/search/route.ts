@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(req: NextRequest) {
-  const q = (req.nextUrl.searchParams.get("q") || "").trim();
+  const rawQuery = (req.nextUrl.searchParams.get("q") || "").trim();
+  const compactQuery = rawQuery.replace(/[\s-]/g, "");
+  const isPincodeQuery = /^\d{6}$/.test(compactQuery);
+  const q = isPincodeQuery ? compactQuery : rawQuery;
   if (q.length < 2) {
     return NextResponse.json({ results: [] });
   }
@@ -12,12 +15,17 @@ export async function GET(req: NextRequest) {
   try {
     const params = new URLSearchParams({
       format: "jsonv2",
-      q,
       addressdetails: "1",
       limit: "8",
       countrycodes: "in",
     });
+    if (isPincodeQuery) {
+      params.set("postalcode", q);
+    } else {
+      params.set("q", q);
+    }
     if (
+      !isPincodeQuery &&
       Number.isFinite(lat) &&
       lat >= -90 &&
       lat <= 90 &&
@@ -37,7 +45,10 @@ export async function GET(req: NextRequest) {
     });
 
     if (!res.ok) {
-      return NextResponse.json({ results: [] });
+      return NextResponse.json(
+        { error: "Location search is temporarily unavailable" },
+        { status: 502 }
+      );
     }
 
     const raw = (await res.json()) as Array<{
@@ -59,7 +70,7 @@ export async function GET(req: NextRequest) {
       displayName: item.display_name,
       latitude: Number(item.lat),
       longitude: Number(item.lon),
-      zipcode: (item.address?.postcode || "").replace(/\s+/g, ""),
+      zipcode: (item.address?.postcode || (isPincodeQuery ? q : "")).replace(/\s+/g, ""),
       areaName:
         item.address?.neighbourhood ||
         item.address?.suburb ||
@@ -71,7 +82,11 @@ export async function GET(req: NextRequest) {
     }));
 
     return NextResponse.json({ results });
-  } catch {
-    return NextResponse.json({ results: [] });
+  } catch (error) {
+    console.error("Location search failed", error);
+    return NextResponse.json(
+      { error: "Location search is temporarily unavailable" },
+      { status: 502 }
+    );
   }
 }

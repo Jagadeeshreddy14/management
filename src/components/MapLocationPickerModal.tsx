@@ -443,8 +443,12 @@ export function MapLocationPickerModal({
     const requestId = ++searchRequestRef.current;
     setSearching(true);
     try {
-      if (!googleMapsApiKey) {
-        await searchOpenMap(query, requestId);
+      const compactQuery = query.replace(/[\s-]/g, "");
+      if (!googleMapsApiKey || /^\d{6}$/.test(compactQuery)) {
+        await searchOpenMap(
+          /^\d{6}$/.test(compactQuery) ? compactQuery : query,
+          requestId
+        );
         return;
       }
 
@@ -475,9 +479,10 @@ export function MapLocationPickerModal({
           },
         ];
       });
-      setSearchResults(found);
-      if (found.length === 0) {
-        setStatusNote("No Google Places found. Try a nearby landmark or PIN code.");
+      if (found.length > 0) {
+        setSearchResults(found);
+      } else {
+        await searchOpenMap(query, requestId);
       }
     } catch (error) {
       if (requestId !== searchRequestRef.current) return;

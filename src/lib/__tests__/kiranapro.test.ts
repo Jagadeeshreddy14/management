@@ -40,6 +40,8 @@ import { generateQrMatrix } from "@/lib/qr";
 import { buildCustomerWhatsAppAlertUrl } from "@/lib/notifications";
 import { getFirestoreStateDocumentPath } from "@/lib/server/repository";
 import { registerSchema } from "@/lib/validation/schemas";
+import { NextRequest } from "next/server";
+import { GET as searchLocation } from "@/app/api/location/search/route";
 import {
   createPhonePeMerchantOrderId,
   signPaymentProofToken,
@@ -320,6 +322,44 @@ describe("Indiranagar delivery PIN coverage", () => {
 
     assert.equal(order.deliveryZipcode, "560060");
     assert.equal(order.invoiceEmail, "invoice@example.test");
+  });
+});
+
+describe("Delivery PIN finder", () => {
+  it("uses an exact Indian postal-code search for six-digit PINs", async () => {
+    const originalFetch = globalThis.fetch;
+    let upstreamUrl = "";
+    globalThis.fetch = async (input) => {
+      upstreamUrl = String(input);
+      return new Response(
+        JSON.stringify([
+          {
+            display_name: "560038, Indiranagar, Bengaluru, Karnataka, India",
+            lat: "12.9797342",
+            lon: "77.6416716",
+            type: "postcode",
+            address: { postcode: "560038", suburb: "Indiranagar", city: "Bengaluru" },
+          },
+        ]),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    try {
+      const response = await searchLocation(
+        new NextRequest("http://localhost/api/location/search?q=560038")
+      );
+      const data = await response.json();
+      const upstreamParams = new URL(upstreamUrl).searchParams;
+
+      assert.equal(response.status, 200);
+      assert.equal(upstreamParams.get("postalcode"), "560038");
+      assert.equal(upstreamParams.get("q"), null);
+      assert.equal(data.results[0].zipcode, "560038");
+      assert.equal(data.results[0].areaName, "Indiranagar");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 
