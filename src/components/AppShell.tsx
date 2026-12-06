@@ -165,7 +165,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   };
 
-  // Dedicated clean wrapper for Customer Storefront & Standalone Express Scanner Website
+  // Keep the customer storefront navigation separate from the Admin workspace.
   if (user.role === "customer") {
     return (
       <div className="min-h-screen bg-[#F4F7F4] text-[#202820]">
