@@ -36,7 +36,10 @@ export function getFirebaseAdmin(): {
             }),
           });
   }
-  if (!adminDb) adminDb = getFirestore(adminApp);
+  if (!adminDb) {
+    adminDb = getFirestore(adminApp);
+    adminDb.settings({ ignoreUndefinedProperties: true });
+  }
   if (!adminAuth) adminAuth = getAuth(adminApp);
 
   return { app: adminApp, db: adminDb, auth: adminAuth };
