@@ -25,6 +25,7 @@ export async function GET(req: NextRequest) {
       user.role === "shop_owner" ||
       user.role === "super_admin" ||
       user.role === "store_manager" ||
+      (user.role === "customer" && order.customerId === user.id) ||
       (user.role === "delivery_person" && order.deliveryPersonId === user.id);
     if (!authorized) throw new HttpError(403, "Forbidden");
 

@@ -41,7 +41,6 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "sync:manage",
     "delivery:view",
     "delivery:assign",
-    "delivery:execute",
     "storefront:view",
   ],
   shop_owner: [
@@ -62,7 +61,6 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "sync:manage",
     "delivery:view",
     "delivery:assign",
-    "delivery:execute",
     "storefront:view",
   ],
   store_manager: [

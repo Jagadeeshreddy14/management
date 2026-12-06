@@ -3,6 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { getStorage } from "firebase-admin/storage";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
+import { HttpError } from "@/lib/server/auth";
 
 const LOCAL_PROOF_DIRECTORY = path.join(
   process.cwd(),
@@ -24,11 +25,14 @@ function getBucket() {
 
 function decodeImageDataUrl(dataUrl: string): Buffer {
   const match = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUrl);
-  if (!match) throw new Error("Pickup photos must be compressed JPEG images");
+  if (!match) throw new HttpError(400, "Pickup photos must be compressed JPEG images");
 
   const image = Buffer.from(match[1], "base64");
   if (!image.length || image.length > MAX_IMAGE_BYTES) {
-    throw new Error("Each pickup photo must be smaller than 600 KB");
+    throw new HttpError(400, "Each pickup photo must be smaller than 600 KB");
+  }
+  if (image[0] !== 0xff || image[1] !== 0xd8 || image[2] !== 0xff) {
+    throw new HttpError(400, "Pickup photo is not a valid JPEG image");
   }
   return image;
 }
@@ -54,7 +58,7 @@ export async function saveDeliveryProofImages(
   orderId: string
 ): Promise<string[]> {
   if (dataUrls.length < 1 || dataUrls.length > 3) {
-    throw new Error("Upload between 1 and 3 pickup photos");
+    throw new HttpError(400, "Upload between 1 and 3 pickup photos");
   }
 
   const images = dataUrls.map(decodeImageDataUrl);

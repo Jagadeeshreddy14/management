@@ -21,7 +21,7 @@ const TRACK_STAGES: Array<{
   { key: "packing", label: "Store Processing & Packing" },
   { key: "assigned", label: "Delivery Partner Assigned" },
   { key: "out_for_delivery", label: "Out for Delivery (Live GPS)" },
-  { key: "delivered", label: "Delivered (OTP Verified)" },
+  { key: "delivered", label: "Delivery Complete" },
 ];
 
 function getStageIndex(status: DeliveryOrderStatus): number {
@@ -206,11 +206,15 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
                 ? "Delivered Successfully"
                 : order.status === "cancelled"
                 ? "Order Cancelled"
+                : order.arrivalNotifiedAt
+                ? "Delivery Partner Arrived"
                 : "Live Delivery Tracking"}
             </div>
             <div className="text-sm font-bold">
               {order.status === "delivered"
                 ? "Delivered to your doorstep"
+                : order.arrivalNotifiedAt
+                ? "Please meet your delivery partner at the address"
                 : etaMinutes
                 ? `Arriving in ~${etaMinutes} mins (${distanceKm} km away)`
                 : "Preparing your groceries"}
@@ -228,6 +232,47 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
           </div>
         )}
       </div>
+
+      {!!order.pickupProofCount && (
+        <div className="border-b border-emerald-100 bg-emerald-50/70 px-4 py-3">
+          <div className="text-xs font-bold text-emerald-900">
+            Your order has been packed and picked up
+          </div>
+          <p className="mt-1 text-[11px] text-emerald-800/75">
+            Pickup photos shared by your delivery partner
+          </p>
+          <div className="mt-2 flex gap-2 overflow-x-auto">
+            {Array.from(
+              { length: Math.min(order.pickupProofCount, 3) },
+              (_, index) => (
+                <img
+                  key={`${order.id}-customer-proof-${index}`}
+                  src={`/api/delivery/proofs?orderId=${encodeURIComponent(
+                    order.id
+                  )}&index=${index}`}
+                  alt={`Pickup photo ${index + 1} for order ${order.orderNumber}`}
+                  className="h-16 w-16 shrink-0 rounded-lg border border-emerald-200 bg-white object-cover"
+                />
+              )
+            )}
+          </div>
+        </div>
+      )}
+
+      {order.arrivalNotifiedAt && (
+        <div
+          role="status"
+          className="flex items-start gap-2 border-b border-emerald-100 bg-emerald-50 px-4 py-3 text-xs text-emerald-900"
+        >
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            Your delivery partner has arrived. Please meet them to receive your order.
+            <span className="mt-1 block text-[10px] text-emerald-800/70">
+              Notified {new Date(order.arrivalNotifiedAt).toLocaleTimeString("en-IN")}
+            </span>
+          </span>
+        </div>
+      )}
 
       {/* Map + Stepper */}
       <div className="grid grid-cols-1 lg:grid-cols-12">

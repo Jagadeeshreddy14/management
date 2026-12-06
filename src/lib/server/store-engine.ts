@@ -1436,7 +1436,10 @@ export function createOnlineDeliveryOrderInState(
     });
   }
 
-  const otp = String(crypto.randomInt(1000, 10000));
+  const otp =
+    input.paymentMethod === "prepaid_online"
+      ? String(crypto.randomInt(1000, 10000))
+      : "";
   const seq = 500 + state.deliveryOrders.length + 1;
   const isPaidOnline = input.paymentMethod === "prepaid_online" && Boolean(input.onlinePayment);
 
@@ -2135,6 +2138,7 @@ export function updateDeliveryOrderInState(
       | "reject"
       | "advance"
       | "pickup_proof"
+      | "arrived"
       | "deliver"
       | "fail"
       | "cancel";
@@ -2267,6 +2271,23 @@ export function updateDeliveryOrderInState(
     }
     order.pickupProofImages = images;
     order.pickupProofUploadedAt = now;
+  } else if (input.action === "arrived") {
+    if (user.role !== "delivery_person") {
+      throw new HttpError(403, "Only the assigned delivery person can notify arrival");
+    }
+    if (order.status !== "out_for_delivery") {
+      throw new HttpError(400, "The order must be out for delivery before arrival can be reported");
+    }
+    if (order.arrivalNotifiedAt) {
+      throw new HttpError(409, "The customer has already been notified that you arrived");
+    }
+    order.arrivalNotifiedAt = now;
+    order.statusHistory.push({
+      status: "out_for_delivery",
+      note: "Delivery person arrived at the customer location",
+      updatedBy: user.name,
+      timestamp: now,
+    });
   } else if (input.action === "deliver") {
     if (order.status !== "out_for_delivery") {
       throw new HttpError(400, "Start the delivery route before marking this order delivered");

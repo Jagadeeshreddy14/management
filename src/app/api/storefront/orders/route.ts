@@ -185,7 +185,15 @@ export async function PATCH(req: NextRequest) {
       });
     });
 
-    return NextResponse.json({ order });
+    return NextResponse.json({
+      order: {
+        ...order,
+        deliveryOtp:
+          order.paymentMethod === "prepaid_online" ? order.deliveryOtp : "",
+        pickupProofImages: undefined,
+        pickupProofCount: order.pickupProofImages?.length ?? 0,
+      },
+    });
   } catch (err) {
     return handleApiError(err);
   }

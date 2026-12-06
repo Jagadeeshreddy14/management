@@ -30,14 +30,24 @@ export function describeOrderMilestone(order: DeliveryOrder): {
       };
     case "out_for_delivery":
       return {
-        title: `Out for delivery: ${order.orderNumber}`,
-        body: `${
-          order.deliveryPersonName || "Our rider"
-        } is on the way to ${order.deliveryAddress}.${
-          order.paymentMethod === "prepaid_online"
-            ? ` Share 4-digit OTP ${order.deliveryOtp} at doorstep.`
-            : ""
-        }`,
+        title: order.arrivalNotifiedAt
+          ? `Your delivery partner has arrived: ${order.orderNumber}`
+          : `Out for delivery: ${order.orderNumber}`,
+        body: order.arrivalNotifiedAt
+          ? `${
+              order.deliveryPersonName || "Your delivery partner"
+            } has arrived at your delivery address. Please meet them to receive your order.${
+              order.paymentMethod === "prepaid_online"
+                ? ` Share 4-digit OTP ${order.deliveryOtp} at the doorstep.`
+                : ""
+            }`
+          : `${
+              order.deliveryPersonName || "Our rider"
+            } is on the way to ${order.deliveryAddress}.${
+              order.paymentMethod === "prepaid_online"
+                ? ` Share 4-digit OTP ${order.deliveryOtp} at doorstep.`
+                : ""
+            }`,
       };
     case "delivered":
       return {

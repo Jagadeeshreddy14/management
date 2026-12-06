@@ -19,6 +19,7 @@ const deliveryActionSchema = z.object({
     "reject",
     "advance",
     "pickup_proof",
+    "arrived",
     "deliver",
     "fail",
   ]),
@@ -96,6 +97,7 @@ export async function PATCH(req: NextRequest) {
     const parsed = deliveryActionSchema.parse(body);
 
     let uploadedKeys: string[] = [];
+    let replacedProofKeys: string[] = [];
     if (parsed.action === "pickup_proof") {
       if (!parsed.pickupProofImages) {
         throw new HttpError(400, "Pickup photos are required");
@@ -115,6 +117,7 @@ export async function PATCH(req: NextRequest) {
       if (order.status !== "picked_up") {
         throw new HttpError(400, "Pickup photos can only be uploaded after pickup");
       }
+      replacedProofKeys = order.pickupProofImages ?? [];
 
       uploadedKeys = await saveDeliveryProofImages(
         parsed.pickupProofImages,
@@ -161,6 +164,14 @@ export async function PATCH(req: NextRequest) {
         }
       }
       throw error;
+    }
+
+    if (replacedProofKeys.length) {
+      try {
+        await deleteDeliveryProofImages(replacedProofKeys);
+      } catch (cleanupError) {
+        console.error("Could not remove replaced delivery photos:", cleanupError);
+      }
     }
 
     let emailNotification:

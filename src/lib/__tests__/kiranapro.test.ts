@@ -41,7 +41,10 @@ import {
 } from "@/lib/server/email";
 import { getCategoryImageUrl, getProductImageUrl } from "@/lib/product-images";
 import { generateQrMatrix } from "@/lib/qr";
-import { buildCustomerWhatsAppAlertUrl } from "@/lib/notifications";
+import {
+  buildCustomerWhatsAppAlertUrl,
+  describeOrderMilestone,
+} from "@/lib/notifications";
 import { getFirestoreStateDocumentPath } from "@/lib/server/repository";
 import { registerSchema } from "@/lib/validation/schemas";
 import { NextRequest } from "next/server";
@@ -518,10 +521,11 @@ describe("KiranaPro POS, FEFO Inventory, Idempotency & Offline Conflicts", () =>
 });
 
 describe("KiranaPro RBAC & Account Security", () => {
-  it("allows Admin to manage all portal areas and execute deliveries", () => {
+  it("allows Admin to manage portal access and assign delivery personnel", () => {
     const owner = toSafeUser(createSeedDatabaseState().users[0]);
     assert.equal(getDefaultRouteForRole(owner.role), "/");
-    assert.equal(hasPermission(owner.role, "delivery:execute"), true);
+    assert.equal(hasPermission(owner.role, "delivery:assign"), true);
+    assert.equal(hasPermission(owner.role, "delivery:execute"), false);
     for (const route of [
       "/",
       "/pos",
@@ -728,7 +732,7 @@ describe("KiranaPro RBAC & Account Security", () => {
       items: [{ productId: "prod_tata_tea", quantity: 1 }],
     });
     assert.equal(order.status, "placed");
-    assert.equal(order.deliveryOtp.length, 4);
+    assert.equal(order.deliveryOtp, "");
     assert.equal(order.deliveryZipcode, "560099");
 
     const manager = toSafeUser(state.users.find((u) => u.id === "usr_manager_1")!);
@@ -785,6 +789,12 @@ describe("KiranaPro RBAC & Account Security", () => {
     assert.equal(delivered.status, "delivered");
     assert.equal(delivered.otpVerified, false);
     assert.equal(delivered.paymentCollected, true);
+    assert.equal(
+      decodeURIComponent(buildCustomerWhatsAppAlertUrl(delivered)).includes(
+        "Delivery OTP"
+      ),
+      false
+    );
 
     // Live GPS tracking stops once delivered
     assert.throws(
@@ -1403,11 +1413,25 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
       action: "pickup_proof",
       pickupProofImages: ["delivery-proofs/test/order-prepaid.jpg"],
     });
-    const outOrder = updateDeliveryOrderInState(state, rider, {
+    updateDeliveryOrderInState(state, rider, {
       orderId: paidOrder.id,
       action: "advance",
       nextStatus: "out_for_delivery",
     });
+    const arrivedOrder = updateDeliveryOrderInState(state, rider, {
+      orderId: paidOrder.id,
+      action: "arrived",
+    });
+    assert.ok(arrivedOrder.arrivalNotifiedAt);
+    assert.match(describeOrderMilestone(arrivedOrder).title, /has arrived/);
+    assert.throws(
+      () =>
+        updateDeliveryOrderInState(state, rider, {
+          orderId: paidOrder.id,
+          action: "arrived",
+        }),
+      /already been notified/
+    );
     assert.throws(
       () =>
         updateDeliveryOrderInState(state, rider, {
@@ -1417,7 +1441,7 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
         }),
       /Invalid 4-digit customer delivery OTP/
     );
-    const waUrl = buildCustomerWhatsAppAlertUrl(outOrder, business.name, branch.name);
+    const waUrl = buildCustomerWhatsAppAlertUrl(arrivedOrder, business.name, branch.name);
     assert.ok(waUrl.includes(encodeURIComponent(paidOrder.deliveryOtp)));
 
     const prevResend = process.env.RESEND_API_KEY;
@@ -1427,7 +1451,7 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
     try {
       const milestoneMail = await sendOrderMilestoneEmail({
         toEmail: "customer@example.com",
-        order: outOrder,
+        order: arrivedOrder,
         business,
         branch,
         productsCatalog: state.products,

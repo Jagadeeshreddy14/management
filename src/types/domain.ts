@@ -522,6 +522,7 @@ export interface DeliveryOrder {
   pickupProofImages?: string[];
   pickupProofUploadedAt?: string;
   pickupProofCount?: number;
+  arrivalNotifiedAt?: string;
   deliveryEarningPaise: number;
   failureReason?: string;
   statusHistory: DeliveryStatusHistoryEntry[];

@@ -266,11 +266,15 @@ export default function CustomerShopPage() {
       setInstallHelpOpen(true);
       return;
     }
-    await installPrompt.prompt();
-    const choice = await installPrompt.userChoice;
-    if (choice?.outcome === "accepted") {
-      setInstallPrompt(null);
-      setAppInstalled(true);
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice?.outcome === "accepted") {
+        setInstallPrompt(null);
+        setAppInstalled(true);
+      }
+    } catch {
+      setInstallHelpOpen(true);
     }
   };
 
@@ -305,7 +309,7 @@ export default function CustomerShopPage() {
   }, [section, loading]);
 
   useEffect(() => {
-    if (section !== "orders") return;
+    if (!user?.id) return;
     const timer = setInterval(() => {
       fetch("/api/storefront/orders", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
@@ -316,7 +320,7 @@ export default function CustomerShopPage() {
         .catch(() => {});
     }, 10000);
     return () => clearInterval(timer);
-  }, [section]);
+  }, [user?.id]);
 
   const currentBranch = useMemo(
     () => branches.find((b) => b.id === activeStoreId) ?? branches[0] ?? null,
@@ -1286,12 +1290,22 @@ export default function CustomerShopPage() {
 
   const notifications = useMemo(() => {
     const items: Array<{ id: string; title: string; subtitle: string }> = orders
+      .slice()
+      .sort(
+        (left, right) =>
+          Number(Boolean(right.arrivalNotifiedAt)) -
+          Number(Boolean(left.arrivalNotifiedAt))
+      )
       .slice(0, 3)
       .map((o) => ({
         id: o.id,
-        title: `Order ${o.orderNumber} · ${o.status.replace(/_/g, " ").toUpperCase()}`,
+        title: o.arrivalNotifiedAt
+          ? `Delivery partner arrived · ${o.orderNumber}`
+          : `Order ${o.orderNumber} · ${o.status.replace(/_/g, " ").toUpperCase()}`,
         subtitle:
-          o.status === "delivered"
+          o.arrivalNotifiedAt
+            ? "Your delivery person has arrived"
+            : o.status === "delivered"
             ? "Delivered safely"
             : o.paymentMethod === "prepaid_online"
             ? `Delivery OTP ${o.deliveryOtp}`
@@ -1308,97 +1322,11 @@ export default function CustomerShopPage() {
   const isAccountLayout = section === "account" || section === "orders";
 
   return (
-    <div
-      className={`min-h-screen bg-[#f7f6ef] pb-28 text-[#202820] lg:pb-8 ${
-        isAccountLayout ? "lg:grid lg:grid-cols-[212px_minmax(0,1fr)]" : ""
-      }`}
-    >
-      {isAccountLayout && (
-        <aside className="hidden border-r border-slate-200 bg-white lg:sticky lg:top-0 lg:row-span-2 lg:flex lg:h-screen lg:flex-col">
-          <div className="flex h-[84px] shrink-0 items-center gap-3 border-b border-slate-100 px-5">
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#168447] text-white">
-              <ShoppingCart className="h-6 w-6" />
-            </span>
-            <span>
-              <span className="block text-lg font-extrabold leading-tight text-[#14532d]">
-                Kirana<span className="text-amber-500">Pro</span>
-              </span>
-              <span className="block text-[10px] font-semibold text-[#168447]">
-                Fresh Groceries
-              </span>
-            </span>
-          </div>
-
-          <nav aria-label="Customer account navigation" className="flex-1 space-y-1 px-3 py-4">
-            {(
-              [
-                { id: "shop", label: "Shop", icon: ShoppingCart },
-                { id: "orders", label: "My Orders", icon: Package },
-                { id: "addresses", label: "My Addresses", icon: MapPin },
-                { id: "subscriptions", label: "My Subscriptions", icon: Repeat },
-                { id: "payments", label: "Payment History", icon: CreditCard },
-                { id: "support", label: "Support", icon: Headphones },
-              ] as const
-            ).map((item) => {
-              const Icon = item.icon;
-              const active =
-                (item.id === "orders" && section === "orders") ||
-                (section === "account" && accountTab === item.id);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    if (item.id === "shop") {
-                      setSection("home");
-                    } else if (item.id === "orders") {
-                      setSection("orders");
-                    } else {
-                      setAccountTab(item.id);
-                      setSection("account");
-                    }
-                  }}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-semibold transition ${
-                    active
-                      ? "bg-[#168447] text-white shadow-sm"
-                      : "text-slate-700 hover:bg-[#F4F7F4] hover:text-[#168447]"
-                  }`}
-                >
-                  <Icon className="h-4.5 w-4.5 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="mx-3 mb-4 rounded-2xl bg-[#eff9ed] p-4">
-            <div className="flex h-24 items-center justify-center rounded-xl bg-white/70 text-[#168447]">
-              <ShoppingCart className="h-12 w-12" />
-            </div>
-            <p className="mt-3 text-sm font-extrabold leading-snug text-[#14532d]">
-              Fresh Groceries at Your Doorstep
-            </p>
-            <button
-              type="button"
-              onClick={() => setSection("home")}
-              className="mt-3 rounded-full bg-[#168447] px-3 py-2 text-xs font-bold text-white"
-            >
-              Happy Shopping! 🙂
-            </button>
-          </div>
-          <div className="border-t border-slate-100 px-4 py-3 text-center text-[11px] font-medium text-slate-500">
-            © 2026 KiranaPro
-          </div>
-        </aside>
-      )}
+    <div className="min-h-screen bg-[#f7f6ef] pb-28 text-[#202820] lg:pb-8">
 
       {/* Customer storefront header */}
-      <header
-        className={`sticky top-0 z-30 shadow-sm ${
-          isAccountLayout ? "lg:col-start-2" : ""
-        }`}
-      >
-        <div className={`bg-[#173b2b] text-white ${isAccountLayout ? "lg:hidden" : ""}`}>
+      <header className="sticky top-0 z-30 shadow-sm">
+        <div className="bg-[#173b2b] text-white">
           <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-3 py-2.5 sm:px-5">
             <div className="flex min-w-0 items-center gap-3">
               <button
@@ -1437,7 +1365,7 @@ export default function CustomerShopPage() {
               </button>
             </div>
 
-            {!isAccountLayout && <nav
+            <nav
               className="hidden items-center gap-1 lg:flex"
               aria-label="Customer navigation"
             >
@@ -1470,7 +1398,7 @@ export default function CustomerShopPage() {
                   </button>
                 );
               })}
-            </nav>}
+            </nav>
           </div>
         </div>
 
@@ -1681,9 +1609,7 @@ export default function CustomerShopPage() {
       {/* Main Content Container */}
       <main
         key={section === "account" ? `${section}:${accountTab}` : section}
-        className={`kp-page-enter mx-auto max-w-[1440px] px-3 py-4 sm:px-5 ${
-          isAccountLayout ? "w-full lg:col-start-2 lg:row-start-2" : ""
-        }`}
+        className="kp-page-enter mx-auto w-full max-w-[1440px] px-3 py-4 sm:px-5"
       >
         {message && (
           <div className="mb-4 flex items-center justify-between rounded-[12px] border border-[#168447]/30 bg-white px-4 py-2.5 text-xs font-semibold text-[#168447]">
@@ -2577,12 +2503,14 @@ export default function CustomerShopPage() {
                   Need help with an order, missing item, or subscription schedule? Reach our store desk directly.
                 </p>
                 <div className="flex flex-wrap gap-3 pt-2">
-                  <a
-                    href={`tel:${currentBranch?.phone || business?.phone || ""}`}
-                    className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#168447] px-4 py-2 font-bold text-white"
-                  >
-                    Call Store ({currentBranch?.phone || business?.phone || "Contact details unavailable"})
-                  </a>
+                  {(currentBranch?.phone || business?.phone) && (
+                    <a
+                      href={`tel:${currentBranch?.phone || business?.phone}`}
+                      className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#168447] px-4 py-2 font-bold text-white"
+                    >
+                      Call Store ({currentBranch?.phone || business?.phone})
+                    </a>
+                  )}
                   <div className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#F4F7F4] px-3 py-2 font-semibold">
                     <Clock className="h-3.5 w-3.5 text-[#168447]" />
                     Delivery Hours: {currentBranch?.operatingHours || "Every day"}
@@ -2594,7 +2522,7 @@ export default function CustomerShopPage() {
         )}
       </main>
 
-      <footer className="mx-auto mt-8 w-full max-w-[1440px] px-3 pb-24 sm:px-5 lg:col-span-2 lg:pb-8">
+      <footer className="mx-auto mt-8 w-full max-w-[1440px] px-3 pb-24 sm:px-5 lg:pb-8">
         <div className="overflow-hidden rounded-3xl bg-[#163d2b] text-white shadow-lg">
           <div className="grid gap-8 px-6 py-8 sm:px-8 lg:grid-cols-[1.2fr_1fr_1fr] lg:px-10">
             <div>
