@@ -805,8 +805,9 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
         business,
         branch,
       });
-      assert.equal(result.sent, true);
+      assert.equal(result.sent, false);
       assert.equal(result.provider, "local_preview");
+      assert.match(result.message, /Email not sent/);
       assert.ok(result.html.includes(business.name));
       assert.ok(result.html.includes(invoiceSale.invoiceNumber));
       assert.ok(result.html.includes("Aashirvaad"));
@@ -819,7 +820,7 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
     }
   });
 
-  it("retries Resend with onboarding@resend.dev on 403 domain error and prefers Brevo for Gmail EMAIL_FROM", async () => {
+  it("requires a verified sender and prefers Brevo for free-webmail EMAIL_FROM", async () => {
     const state = createSeedDatabaseState();
     const customerRaw = state.users.find((u) => u.role === "customer");
     assert.ok(customerRaw);
@@ -843,9 +844,27 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
     const originalFetch = globalThis.fetch;
 
     try {
-      // Case 1: Unverified custom domain on Resend retries with onboarding@resend.dev
+      // Missing sender configuration fails before contacting the provider.
       process.env.RESEND_API_KEY = "re_test_key";
       delete process.env.BREVO_API_KEY;
+      delete process.env.EMAIL_FROM;
+      let resendCalls = 0;
+      globalThis.fetch = (async () => {
+        resendCalls += 1;
+        return new Response(JSON.stringify({ id: "should_not_send" }), { status: 200 });
+      }) as typeof fetch;
+      await assert.rejects(
+        sendInvoiceEmail({
+          toEmail: "customer@example.com",
+          sale: invoiceSale,
+          business,
+          branch,
+        }),
+        /EMAIL_FROM is missing/
+      );
+      assert.equal(resendCalls, 0);
+
+      // An unverified Resend domain is reported instead of pretending the sandbox sender delivered it.
       process.env.EMAIL_FROM = "Pavan Traders <billing@pavantraders.in>";
 
       const resendFroms: string[] = [];
@@ -861,22 +880,43 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
         return new Response(JSON.stringify({ id: "msg_1" }), { status: 200 });
       }) as typeof fetch;
 
-      const r1 = await sendInvoiceEmail({
-        toEmail: "customer@example.com",
-        sale: invoiceSale,
-        business,
-        branch,
-      });
-      assert.equal(r1.provider, "resend");
-      assert.equal(resendFroms.length, 2);
-      assert.ok(resendFroms[1].includes("onboarding@resend.dev"));
+      await assert.rejects(
+        sendInvoiceEmail({
+          toEmail: "customer@example.com",
+          sale: invoiceSale,
+          business,
+          branch,
+        }),
+        /Resend sender domain is not verified/
+      );
+      assert.equal(resendFroms.length, 1);
+      assert.ok(resendFroms[0].includes("pavantraders.in"));
+
+      process.env.EMAIL_FROM = '"owner@gmail.com"';
+      delete process.env.BREVO_API_KEY;
+      let resendCallsForWebmail = 0;
+      globalThis.fetch = (async () => {
+        resendCallsForWebmail += 1;
+        return new Response(JSON.stringify({ id: "should_not_send" }), { status: 200 });
+      }) as typeof fetch;
+      await assert.rejects(
+        sendInvoiceEmail({
+          toEmail: "customer@example.com",
+          sale: invoiceSale,
+          business,
+          branch,
+        }),
+        /Resend requires a sender on a verified domain/
+      );
+      assert.equal(resendCallsForWebmail, 0);
 
       // Case 2: Gmail EMAIL_FROM + both keys configured -> uses Brevo first
       process.env.BREVO_API_KEY = "xkeysib-test";
-      process.env.EMAIL_FROM = '"owner@gmail.com"';
       const calledUrls: string[] = [];
-      globalThis.fetch = (async (url) => {
+      let brevoSender: { name?: string; email?: string } | undefined;
+      globalThis.fetch = (async (url, init) => {
         calledUrls.push(String(url));
+        brevoSender = JSON.parse(String(init?.body || "{}")).sender;
         return new Response(JSON.stringify({ messageId: "brevo_1" }), { status: 201 });
       }) as typeof fetch;
 
@@ -888,6 +928,7 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
       });
       assert.equal(r2.provider, "brevo");
       assert.equal(calledUrls[0], "https://api.brevo.com/v3/smtp/email");
+      assert.deepEqual(brevoSender, { name: business.name, email: "owner@gmail.com" });
     } finally {
       globalThis.fetch = originalFetch;
       if (prevResend !== undefined) process.env.RESEND_API_KEY = prevResend;
@@ -896,6 +937,112 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
       else delete process.env.BREVO_API_KEY;
       if (prevFrom !== undefined) process.env.EMAIL_FROM = prevFrom;
       else delete process.env.EMAIL_FROM;
+    }
+  });
+
+  it("sends Gmail API email with OAuth and base64url MIME without Nodemailer", async () => {
+    const state = createSeedDatabaseState();
+    const customerRaw = state.users.find((u) => u.role === "customer");
+    assert.ok(customerRaw);
+    const customer = toSafeUser(customerRaw);
+    const business = state.businesses[0];
+    const branch = state.stores.find((s) => s.id === "store_indiranagar");
+    assert.ok(business && branch);
+
+    const order = createOnlineDeliveryOrderInState(state, customer, {
+      storeId: branch.id,
+      deliveryAddress: "14, 7th Cross, Indiranagar",
+      deliveryZipcode: "560038",
+      paymentMethod: "cod",
+      items: [{ productId: "prod_aashirvaad_5kg", quantity: 1 }],
+    });
+    const invoiceSale = deliveryOrderToInvoiceSale(order, business, state.products, branch);
+    const envNames = [
+      "EMAIL_PROVIDER",
+      "EMAIL_FROM",
+      "GMAIL_OAUTH_CLIENT_ID",
+      "GMAIL_OAUTH_CLIENT_SECRET",
+      "GMAIL_REFRESH_TOKEN",
+    ];
+    const previousEnv = new Map(envNames.map((name) => [name, process.env[name]]));
+    const originalFetch = globalThis.fetch;
+
+    try {
+      process.env.EMAIL_PROVIDER = "gmail";
+      process.env.EMAIL_FROM = "KiranaPro <sender@gmail.com>";
+      process.env.GMAIL_OAUTH_CLIENT_ID = "test-client-id";
+      process.env.GMAIL_OAUTH_CLIENT_SECRET = "test-client-secret";
+      delete process.env.GMAIL_REFRESH_TOKEN;
+
+      let fetchCalls = 0;
+      globalThis.fetch = (async () => {
+        fetchCalls += 1;
+        return new Response(JSON.stringify({ access_token: "test-access-token" }), {
+          status: 200,
+        });
+      }) as typeof fetch;
+      await assert.rejects(
+        sendInvoiceEmail({
+          toEmail: "customer@example.com",
+          sale: invoiceSale,
+          business,
+          branch,
+        }),
+        /GMAIL_REFRESH_TOKEN/
+      );
+      assert.equal(fetchCalls, 0);
+
+      process.env.GMAIL_REFRESH_TOKEN = "test-refresh-token";
+      let tokenRequests = 0;
+      let sendRequest: { raw?: string } | undefined;
+      globalThis.fetch = (async (input, init) => {
+        const url = String(input);
+        if (url === "https://oauth2.googleapis.com/token") {
+          tokenRequests += 1;
+          assert.equal(new URLSearchParams(String(init?.body)).get("grant_type"), "refresh_token");
+          return new Response(JSON.stringify({ access_token: "test-access-token" }), {
+            status: 200,
+          });
+        }
+
+        assert.equal(
+          url,
+          "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+        );
+        assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer test-access-token");
+        sendRequest = JSON.parse(String(init?.body || "{}"));
+        return new Response(JSON.stringify({ id: "gmail_message_1" }), { status: 200 });
+      }) as typeof fetch;
+
+      const result = await sendInvoiceEmail({
+        toEmail: "customer@example.com",
+        sale: invoiceSale,
+        business,
+        branch,
+      });
+
+      assert.equal(result.sent, true);
+      assert.equal(result.provider, "gmail");
+      assert.equal(tokenRequests, 1);
+      assert.ok(sendRequest && typeof sendRequest.raw === "string");
+      const mimeMessage = Buffer.from(sendRequest.raw, "base64url").toString("utf8");
+      const bodyStart = mimeMessage.indexOf("\r\n\r\n");
+      assert.notEqual(bodyStart, -1);
+      const headers = mimeMessage.slice(0, bodyStart);
+      const encodedHtml = mimeMessage.slice(bodyStart + 4);
+      assert.ok(headers.includes("To: customer@example.com"));
+      assert.ok(headers.includes("From: =?UTF-8?B?"));
+      assert.ok(
+        Buffer.from(encodedHtml.replace(/\r\n/g, ""), "base64")
+          .toString("utf8")
+          .includes(invoiceSale.invoiceNumber)
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+      for (const [name, value] of previousEnv) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
     }
   });
 
@@ -1017,6 +1164,7 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
         productsCatalog: state.products,
       });
       assert.equal(milestoneMail.provider, "local_preview");
+      assert.equal(milestoneMail.sent, false);
       assert.ok(milestoneMail.html.includes(paidOrder.deliveryOtp));
     } finally {
       if (prevResend !== undefined) process.env.RESEND_API_KEY = prevResend;

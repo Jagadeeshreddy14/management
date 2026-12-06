@@ -57,7 +57,7 @@ export function ReceiptPreviewModal({
         return;
       }
       setEmailStatus({
-        ok: true,
+        ok: data.sent === true,
         text: data.message || `Invoice sent to ${emailInput.trim()}`,
         previewHtml: data.provider === "local_preview" ? data.html : undefined,
       });

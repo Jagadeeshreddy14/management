@@ -16,6 +16,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
+import { MotionReveal } from "@/components/MotionReveal";
 import { formatINR } from "@/lib/money";
 import type { SaleRecord, StockBatch } from "@/types/domain";
 
@@ -193,7 +194,7 @@ export default function DashboardPage() {
       )}
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <MotionReveal className="kp-stagger-children grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiCard
           title="Sales Revenue"
           value={formatINR(data?.cards.salesTotalPaise ?? 0)}
@@ -222,7 +223,7 @@ export default function DashboardPage() {
           icon={<CreditCard className="h-4.5 w-4.5 text-blue-700" />}
           tone="blue"
         />
-      </div>
+      </MotionReveal>
 
       {/* Charts & Breakdown */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -246,7 +247,7 @@ export default function DashboardPage() {
                   </div>
                   <div className="flex h-32 w-full items-end rounded-lg bg-slate-100 p-1">
                     <div
-                      className="w-full rounded-md bg-teal-600 transition-all"
+                      className="kp-chart-bar w-full rounded-md bg-teal-600 transition-all"
                       style={{ height: `${pct}%` }}
                     />
                   </div>
@@ -437,7 +438,7 @@ function KpiCard({
   }[tone];
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+    <div className="kp-motion-card rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold text-slate-500">{title}</span>
         <span className={`rounded-lg p-1.5 ${bg}`}>{icon}</span>

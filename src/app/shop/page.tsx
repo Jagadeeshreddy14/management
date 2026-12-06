@@ -38,6 +38,7 @@ import {
   Clock,
   FileText,
   Mail,
+  Bike,
 } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
 import { formatINR } from "@/lib/money";
@@ -51,6 +52,7 @@ import type {
   StoreBranch,
 } from "@/types/domain";
 import { MapLocationPickerModal } from "@/components/MapLocationPickerModal";
+import { MotionReveal } from "@/components/MotionReveal";
 import { LiveOrderTrackerCard } from "@/components/LiveOrderTrackerCard";
 import { ReceiptPreviewModal } from "@/components/ReceiptPreviewModal";
 import {
@@ -133,6 +135,8 @@ export default function CustomerShopPage() {
   const [paymentSession, setPaymentSession] = useState<PaymentOrderSession | null>(null);
   const [subFreq, setSubFreq] = useState<"daily" | "weekly" | "monthly">("daily");
   const [subQty, setSubQty] = useState(1);
+  const [heroInView, setHeroInView] = useState(false);
+  const [cartBump, setCartBump] = useState(false);
 
   // Add new address form state
   const [newAddrLabel, setNewAddrLabel] = useState<"Home" | "Work" | "Other">("Home");
@@ -147,6 +151,9 @@ export default function CustomerShopPage() {
   const [errorMsg, setErrorMsg] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const desktopSearchRef = useRef<HTMLInputElement>(null);
+  const heroRef = useRef<HTMLElement | null>(null);
+  const previousCartCountRef = useRef(0);
+  const cartBumpTimerRef = useRef<number | null>(null);
 
   const loadAll = async () => {
     setLoading(true);
@@ -211,6 +218,27 @@ export default function CustomerShopPage() {
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeStoreId]);
+
+  useEffect(() => {
+    if (section !== "home" || loading) {
+      setHeroInView(false);
+      return;
+    }
+
+    const hero = heroRef.current;
+    if (!hero) return;
+    if (!("IntersectionObserver" in window)) {
+      setHeroInView(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => setHeroInView(Boolean(entry?.isIntersecting)),
+      { threshold: 0.08 }
+    );
+    observer.observe(hero);
+    return () => observer.disconnect();
+  }, [section, loading]);
 
   useEffect(() => {
     if (section !== "orders") return;
@@ -370,6 +398,34 @@ export default function CustomerShopPage() {
   }, [cart, products]);
 
   const totalItemCount = cartItems.reduce((a, c) => a + c.qty, 0);
+  useEffect(() => {
+    if (totalItemCount > previousCartCountRef.current) {
+      setCartBump(true);
+      if (cartBumpTimerRef.current !== null) {
+        window.clearTimeout(cartBumpTimerRef.current);
+      }
+      cartBumpTimerRef.current = window.setTimeout(() => {
+        setCartBump(false);
+        cartBumpTimerRef.current = null;
+      }, 450);
+    } else if (totalItemCount < previousCartCountRef.current) {
+      setCartBump(false);
+      if (cartBumpTimerRef.current !== null) {
+        window.clearTimeout(cartBumpTimerRef.current);
+        cartBumpTimerRef.current = null;
+      }
+    }
+    previousCartCountRef.current = totalItemCount;
+  }, [totalItemCount]);
+
+  useEffect(
+    () => () => {
+      if (cartBumpTimerRef.current !== null) {
+        window.clearTimeout(cartBumpTimerRef.current);
+      }
+    },
+    []
+  );
   const subtotalPaise = cartItems.reduce(
     (sum, item) => sum + item.product.sellingPricePaise * item.qty,
     0
@@ -535,6 +591,10 @@ export default function CustomerShopPage() {
         setErrorMsg(data.error || "Could not send invoice email.");
         return;
       }
+      if (!data.sent) {
+        setErrorMsg(data.message || "Invoice email was not sent.");
+        return;
+      }
       setMessage(data.message || "Invoice email sent.");
     } catch {
       setErrorMsg("Network error while sending invoice email.");
@@ -653,7 +713,7 @@ export default function CustomerShopPage() {
 
   const renderCartSection = () => (
     <div className="mx-auto max-w-4xl space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-slate-200 bg-white p-4">
+      <div className="kp-motion-card flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-slate-200 bg-white p-4">
         <div className="flex items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-[#168447]/10 text-[#168447]">
             <ShoppingCart className="h-5 w-5" />
@@ -701,6 +761,9 @@ export default function CustomerShopPage() {
 
       {cartItems.length === 0 ? (
         <div className="rounded-[14px] border border-slate-200 bg-white p-10 text-center">
+          <span className="kp-empty-cart-icon mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-3xl bg-[#e8f4b7] text-[#168447]">
+            <ShoppingCart className="h-10 w-10" />
+          </span>
           <p className="text-sm font-semibold text-slate-500">
             Your shopping cart is empty.
           </p>
@@ -713,7 +776,7 @@ export default function CustomerShopPage() {
           </button>
         </div>
       ) : cartStep === 1 ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="kp-page-enter grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Step 1: Cart Items + Coupon */}
           <div className="space-y-3 rounded-[14px] border border-slate-200 bg-white p-4 lg:col-span-7">
             {/* Free Delivery Progress */}
@@ -742,7 +805,7 @@ export default function CustomerShopPage() {
               {cartItems.map(({ product, qty }) => (
                 <div
                   key={product.id}
-                  className="flex items-center justify-between gap-3 rounded-[10px] border border-slate-100 bg-[#F4F7F4] px-3 py-2.5"
+                  className="kp-motion-card flex items-center justify-between gap-3 rounded-[10px] border border-slate-100 bg-[#F4F7F4] px-3 py-2.5"
                 >
                   <img
                     src={getProductImageUrl(product)}
@@ -764,7 +827,7 @@ export default function CustomerShopPage() {
                     >
                       <Minus className="h-3.5 w-3.5" />
                     </button>
-                    <span className="min-w-[24px] text-center text-xs font-bold">{qty}</span>
+                    <span key={qty} className="kp-quantity-pop min-w-[24px] text-center text-xs font-bold">{qty}</span>
                     <button
                       type="button"
                       disabled={qty >= product.stockQuantity}
@@ -834,7 +897,7 @@ export default function CustomerShopPage() {
                 </div>
                 <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-extrabold text-[#202820]">
                   <span>Total Payable</span>
-                  <span>{formatINR(grandTotalPaise)}</span>
+                  <span key={grandTotalPaise} className="kp-quantity-pop">{formatINR(grandTotalPaise)}</span>
                 </div>
               </div>
             </div>
@@ -843,7 +906,7 @@ export default function CustomerShopPage() {
               <button
                 type="button"
                 onClick={() => setCartStep(2)}
-                className="flex w-full items-center justify-center gap-2 rounded-[12px] bg-[#168447] py-3 text-sm font-bold text-white transition hover:bg-[#126b39]"
+                className="kp-action flex w-full items-center justify-center gap-2 rounded-[12px] bg-[#168447] py-3 text-sm font-bold text-white transition hover:bg-[#126b39]"
               >
                 Proceed to Delivery &amp; Payment <ChevronRight className="h-4 w-4" />
               </button>
@@ -861,7 +924,7 @@ export default function CustomerShopPage() {
         /* Step 2: Delivery Address, Payment & Checkout */
         <form
           onSubmit={handlePlaceOrder}
-          className="grid grid-cols-1 gap-4 lg:grid-cols-12"
+          className="kp-page-enter grid grid-cols-1 gap-4 lg:grid-cols-12"
         >
           <div className="space-y-3 rounded-[14px] border border-slate-200 bg-white p-4 text-xs lg:col-span-7">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
@@ -1044,7 +1107,7 @@ export default function CustomerShopPage() {
               <button
                 type="submit"
                 disabled={cartItems.length === 0 || submitting || !isZipServiceable}
-                className="flex w-full items-center justify-center gap-2 rounded-[12px] bg-[#168447] py-3 text-sm font-bold text-white transition hover:bg-[#126b39] disabled:bg-slate-200 disabled:text-slate-500"
+                className="kp-action flex w-full items-center justify-center gap-2 rounded-[12px] bg-[#168447] py-3 text-sm font-bold text-white transition hover:bg-[#126b39] disabled:bg-slate-200 disabled:text-slate-500"
               >
                 {!isZipServiceable
                   ? "PIN Code Not Serviceable"
@@ -1184,10 +1247,10 @@ export default function CustomerShopPage() {
               <button
                 type="button"
                 onClick={() => setSection("home")}
-                className="flex shrink-0 items-center gap-2.5 text-left"
+                className="kp-action kp-brand-link flex shrink-0 items-center gap-2.5 text-left"
               >
                 <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-[#087d3e]">
-                  <ShoppingCart className="h-6 w-6" />
+                  <ShoppingCart className="kp-brand-cart h-6 w-6" />
                 </span>
                 <span>
                   <span className="block text-lg font-extrabold leading-tight tracking-tight">
@@ -1235,7 +1298,7 @@ export default function CustomerShopPage() {
                     key={item.id}
                     type="button"
                     onClick={() => setSection(item.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold transition ${
+                    className={`kp-nav-link inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold transition ${
                       section === item.id
                         ? "bg-white text-[#087d3e]"
                         : "text-white hover:bg-white/10"
@@ -1319,14 +1382,14 @@ export default function CustomerShopPage() {
               >
                 <Bell className="h-4 w-4" />
                 {notifications.length > 0 && (
-                  <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white">
+                  <span key={notifications.length} className="kp-quantity-pop absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white">
                     {notifications.length}
                   </span>
                 )}
               </button>
 
               {showNotifications && (
-                <div className="absolute right-0 z-40 mt-2 w-72 rounded-[12px] border border-slate-200 bg-white p-3 text-[#202820] shadow-lg">
+                <div className="kp-modal-enter absolute right-0 z-40 mt-2 w-72 rounded-[12px] border border-slate-200 bg-white p-3 text-[#202820] shadow-lg">
                   <div className="mb-2 flex items-center justify-between text-xs font-bold">
                     <span>Notifications</span>
                     <button
@@ -1359,13 +1422,13 @@ export default function CustomerShopPage() {
                 setCartStep(1);
                 setSection("cart");
               }}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2.5 text-xs font-bold text-white ${
+              className={`kp-action inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2.5 text-xs font-bold text-white ${
                 isAccountLayout
                   ? "border border-white/60 bg-transparent hover:bg-white/10"
                   : "bg-[#168447] hover:bg-[#126b39]"
               }`}
             >
-              <ShoppingCart className="h-4 w-4" />
+              <ShoppingCart className={`h-4 w-4 ${cartBump ? "kp-cart-bump" : ""}`} />
               <span>Cart ({totalItemCount})</span>
               {totalItemCount > 0 && (
                 <span className="hidden text-[10px] text-white/85 sm:inline">
@@ -1389,7 +1452,7 @@ export default function CustomerShopPage() {
                 <ChevronDown className="hidden h-3.5 w-3.5 sm:block" />
               </button>
               {showAccountMenu && (
-                <div className="absolute right-0 z-40 mt-2 w-44 rounded-xl border border-slate-200 bg-white p-1.5 text-[#202820] shadow-lg">
+                <div className="kp-modal-enter absolute right-0 z-40 mt-2 w-44 rounded-xl border border-slate-200 bg-white p-1.5 text-[#202820] shadow-lg">
                   <button
                     type="button"
                     onClick={() => {
@@ -1457,7 +1520,8 @@ export default function CustomerShopPage() {
 
       {/* Main Content Container */}
       <main
-        className={`mx-auto max-w-[1440px] px-3 py-4 sm:px-5 ${
+        key={section === "account" ? `${section}:${accountTab}` : section}
+        className={`kp-page-enter mx-auto max-w-[1440px] px-3 py-4 sm:px-5 ${
           isAccountLayout ? "w-full lg:col-start-2 lg:row-start-2" : ""
         }`}
       >
@@ -1497,7 +1561,12 @@ export default function CustomerShopPage() {
                 </div>
               ) : section === "home" ? (
                 <>
-                  <section className="relative isolate min-h-[220px] overflow-hidden rounded-[20px] bg-[#e8f4b7] shadow-sm sm:min-h-[235px]">
+                  <section
+                    ref={heroRef}
+                    className={`kp-grocery-hero relative isolate min-h-[220px] overflow-hidden rounded-[20px] bg-[#e8f4b7] shadow-sm sm:min-h-[235px] ${
+                      heroInView ? "is-in-view" : ""
+                    }`}
+                  >
                     <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_68%_45%,rgba(255,255,255,0.82),transparent_58%),linear-gradient(105deg,#e5f4b4_0%,#d1ed9b_55%,#a9d867_100%)]" />
                     <div className="relative flex min-h-[220px] items-center px-5 py-6 sm:min-h-[235px] sm:px-8 lg:px-12">
                       <div className="z-10 max-w-xl">
@@ -1511,14 +1580,14 @@ export default function CustomerShopPage() {
                           <button
                             type="button"
                             onClick={() => setSection("categories")}
-                            className="inline-flex items-center gap-2 rounded-full bg-[#168447] px-5 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#126b39]"
+                            className="kp-action inline-flex items-center gap-2 rounded-full bg-[#168447] px-5 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#126b39]"
                           >
                             Shop Now <ChevronRight className="h-4 w-4" />
                           </button>
                           <button
                             type="button"
                             onClick={() => setShowMapPicker(true)}
-                            className="rounded-full border border-[#168447]/30 bg-white/70 px-4 py-2.5 text-xs font-bold text-[#14532d] hover:bg-white"
+                            className="kp-action rounded-full border border-[#168447]/30 bg-white/70 px-4 py-2.5 text-xs font-bold text-[#14532d] hover:bg-white"
                           >
                             PIN {deliveryZipcode} · Change
                           </button>
@@ -1528,7 +1597,7 @@ export default function CustomerShopPage() {
                               setAccountTab("subscriptions");
                               setSection("account");
                             }}
-                            className="rounded-full px-3 py-2.5 text-xs font-bold text-[#14532d] hover:bg-white/50"
+                            className="kp-action rounded-full px-3 py-2.5 text-xs font-bold text-[#14532d] hover:bg-white/50"
                           >
                             Subscriptions
                           </button>
@@ -1537,28 +1606,34 @@ export default function CustomerShopPage() {
 
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-0 right-0 hidden w-[48%] items-center justify-center md:flex"
+                        className="kp-hero-scene pointer-events-none absolute inset-y-0 right-0 hidden w-[42%] lg:block"
                       >
-                        <div className="absolute right-[18%] h-52 w-52 rounded-full bg-white/50 blur-2xl" />
-                        <div className="relative mr-6 flex h-48 w-48 items-center justify-center overflow-hidden rounded-full border-8 border-white/60 bg-white/70 shadow-xl lg:mr-12 lg:h-56 lg:w-56">
-                          <img
-                            src="/images/products/tomatoes.jpg"
-                            alt=""
-                            className="h-full w-full object-cover mix-blend-multiply"
-                          />
+                        <div className="absolute top-[15%] left-[28%] h-52 w-52 rounded-full bg-white/55 blur-2xl" />
+                        <div className="kp-hero-basket">
+                          <div className="kp-hero-basket-handle" />
+                          <div className="kp-hero-basket-fruits">
+                            <img src="/images/products/tomatoes.jpg" alt="" loading="lazy" />
+                            <img src="/images/products/bananas.jpg" alt="" loading="lazy" />
+                            <img src="/images/products/milk.jpg" alt="" loading="lazy" />
+                          </div>
+                          <div className="kp-hero-basket-body" />
                         </div>
-                        <div className="absolute right-4 bottom-5 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-4 border-white/70 bg-white/75 shadow-lg lg:right-10 lg:h-28 lg:w-28">
-                          <img
-                            src="/images/products/bananas.jpg"
-                            alt=""
-                            className="h-full w-full object-cover mix-blend-multiply"
-                          />
+                        <div className="kp-hero-orbit kp-hero-orbit--tomato">
+                          <img src="/images/products/tomatoes.jpg" alt="" loading="lazy" />
+                        </div>
+                        <div className="kp-hero-orbit kp-hero-orbit--banana">
+                          <img src="/images/products/bananas.jpg" alt="" loading="lazy" />
+                        </div>
+                        <div className="kp-hero-delivery">
+                          <Bike className="h-4 w-4 text-[#168447]" />
+                          Fast local delivery
                         </div>
                       </div>
                     </div>
                   </section>
 
                   {/* Shop by Category */}
+                  <MotionReveal className="space-y-3">
                   <section>
                     <div className="mb-3 flex items-center justify-between">
                       <h2 className="text-base font-extrabold text-[#202820]">
@@ -1581,7 +1656,7 @@ export default function CustomerShopPage() {
                             setSelectedCategory(c.id);
                             setSection("categories");
                           }}
-                          className="flex min-h-[78px] items-center gap-3 rounded-[14px] border border-slate-200 bg-white p-2.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#168447] hover:shadow-md sm:p-3"
+                          className="kp-motion-card kp-action flex min-h-[78px] items-center gap-3 rounded-[14px] border border-slate-200 bg-white p-2.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#168447] hover:shadow-md sm:p-3"
                         >
                           <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#F4F7F4] p-1 sm:h-14 sm:w-14">
                             <img
@@ -1598,16 +1673,18 @@ export default function CustomerShopPage() {
                       <button
                         type="button"
                         onClick={() => setSection("categories")}
-                        className="flex min-h-[78px] items-center justify-center gap-2 rounded-[14px] border border-slate-200 bg-white p-3 text-xs font-bold text-[#168447] shadow-sm transition hover:-translate-y-0.5 hover:border-[#168447] hover:shadow-md"
+                        className="kp-motion-card kp-action flex min-h-[78px] items-center justify-center gap-2 rounded-[14px] border border-slate-200 bg-white p-3 text-xs font-bold text-[#168447] shadow-sm transition hover:-translate-y-0.5 hover:border-[#168447] hover:shadow-md"
                       >
                         <LayoutGrid className="h-5 w-5" />
                         More Categories
                       </button>
                     </div>
                   </section>
+                  </MotionReveal>
 
                   {/* Today's Offers */}
-                  <section className="rounded-[18px] border border-[#d4efc7] bg-[#edf8e8] p-3 sm:p-4">
+                  <MotionReveal>
+                  <section className="kp-motion-card rounded-[18px] border border-[#d4efc7] bg-[#edf8e8] p-3 sm:p-4">
                     <div className="mb-3 flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <Tag className="h-4 w-4 text-[#168447]" />
@@ -1647,6 +1724,7 @@ export default function CustomerShopPage() {
                       ))}
                     </div>
                   </section>
+                  </MotionReveal>
 
                   {/* Recently Purchased */}
                   {recentlyPurchased.length > 0 && (
@@ -1845,7 +1923,7 @@ export default function CustomerShopPage() {
               orders.map((ord) => (
                 <div
                   key={ord.id}
-                  className="space-y-3 rounded-[14px] border border-slate-200 bg-white p-4"
+                  className="kp-motion-card space-y-3 rounded-[14px] border border-slate-200 bg-white p-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                     <div>
@@ -1959,7 +2037,7 @@ export default function CustomerShopPage() {
         {/* My Account (Addresses, Wishlist, Subscriptions, Payments, Support) */}
         {section === "account" && (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:px-5">
+            <div className="kp-motion-card flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:px-5">
               <div className="flex min-w-0 items-center gap-4">
                 <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[#e5f7e9] text-[#168447]">
                   <User className="h-9 w-9 fill-current" />
@@ -2005,7 +2083,7 @@ export default function CustomerShopPage() {
                     key={t.id}
                     type="button"
                     onClick={() => setAccountTab(t.id)}
-                    className={`inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold transition ${
+                    className={`kp-action inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold transition ${
                       accountTab === t.id
                         ? "bg-[#168447] text-white"
                         : "border border-slate-200 bg-white text-[#202820]"
@@ -2020,11 +2098,11 @@ export default function CustomerShopPage() {
 
             {accountTab === "addresses" && (
               <div className="space-y-5">
-                <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                <MotionReveal className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                   {savedAddresses.map((addr) => (
                     <div
                       key={addr.id}
-                      className="flex min-h-[168px] items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
+                      className="kp-motion-card flex min-h-[168px] items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
                     >
                       <span className="hidden h-24 w-24 shrink-0 items-center justify-center rounded-2xl bg-[#eff9ed] text-[#168447] sm:flex">
                         {addr.label === "Home" ? (
@@ -2056,7 +2134,7 @@ export default function CustomerShopPage() {
                               })
                             }
                             aria-label={`Remove ${addr.label} address`}
-                            className="rounded-full bg-rose-50 p-2 text-rose-600 hover:bg-rose-100"
+                            className="kp-action rounded-full bg-rose-50 p-2 text-rose-600 hover:bg-rose-100"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -2084,7 +2162,7 @@ export default function CustomerShopPage() {
                             setSection("home");
                             setMessage(`Delivering to ${addr.label} (${addr.zipcode})`);
                           }}
-                          className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#168447] py-2 text-sm font-bold text-[#168447] hover:bg-[#eff9ed]"
+                          className="kp-action mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#168447] py-2 text-sm font-bold text-[#168447] hover:bg-[#eff9ed]"
                         >
                           <Truck className="h-4 w-4" />
                           Deliver Here
@@ -2097,8 +2175,9 @@ export default function CustomerShopPage() {
                       No saved addresses yet. Add one below, or select its exact location on the map.
                     </div>
                   )}
-                </div>
+                </MotionReveal>
 
+                <MotionReveal>
                 <form
                   onSubmit={async (e) => {
                     e.preventDefault();
@@ -2117,7 +2196,7 @@ export default function CustomerShopPage() {
                       setMessage("Saved new delivery address.");
                     }
                   }}
-                  className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
+                  className="kp-motion-card space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
                 >
                   <h2 className="flex items-center gap-2 text-base font-extrabold text-[#202820]">
                     <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#168447] text-white">
@@ -2191,6 +2270,7 @@ export default function CustomerShopPage() {
                     </button>
                   </div>
                 </form>
+                </MotionReveal>
 
                 <div className="flex items-center gap-3 rounded-2xl bg-[#eff9ed] px-4 py-3 text-sm font-medium text-[#202820]">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#d7f0d7] text-[#168447]">
@@ -2372,7 +2452,7 @@ export default function CustomerShopPage() {
               setCartStep(1);
               setSection("cart");
             }}
-            className="flex w-full items-center justify-between rounded-[12px] bg-[#168447] px-4 py-3 text-white shadow-lg hover:bg-[#126b39]"
+            className="kp-action flex w-full items-center justify-between rounded-[12px] bg-[#168447] px-4 py-3 text-white shadow-lg hover:bg-[#126b39]"
           >
             <div className="flex items-center gap-2.5 text-left">
               <span className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-[#F59E0B] text-xs font-extrabold text-[#202820]">
@@ -2429,7 +2509,7 @@ export default function CustomerShopPage() {
       {/* Product Details & Subscription Modal */}
       {detailProduct && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3">
-          <div className="w-full max-w-md rounded-[14px] bg-white p-5 shadow-xl">
+          <div className="kp-modal-enter w-full max-w-md rounded-[14px] bg-white p-5 shadow-xl">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <div className="text-[11px] font-bold uppercase text-[#168447]">

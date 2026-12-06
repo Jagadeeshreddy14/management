@@ -27,10 +27,421 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+@keyframes kp-page-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes kp-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-4deg);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0) rotate(3deg);
+  }
+}
+
+@keyframes kp-basket-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, -30%, 0) rotateY(-12deg) rotateX(5deg) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, -40%, 0) rotateY(-12deg) rotateX(5deg) scale(1);
+  }
+}
+
+@keyframes kp-cart-bump {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+  35% {
+    transform: translateY(-4px) rotate(-10deg);
+  }
+  70% {
+    transform: translateY(1px) rotate(7deg);
+  }
+}
+
+@keyframes kp-pop {
+  0% {
+    opacity: 0.6;
+    transform: scale(0.8);
+  }
+  70% {
+    transform: scale(1.18);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes kp-pin-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes kp-modal-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.kp-page-enter {
+  animation: kp-page-enter 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.kp-modal-enter {
+  animation: kp-modal-enter 220ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.kp-reveal {
+  transition:
+    opacity 520ms ease,
+    transform 520ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.kp-motion-ready .kp-reveal:not(.is-visible) {
+  opacity: 0;
+  transform: translate3d(0, 12px, 0);
+}
+
+.kp-motion-ready .kp-reveal.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+.kp-nav-link,
+.kp-action {
+  transition:
+    transform 180ms ease,
+    box-shadow 180ms ease,
+    color 180ms ease,
+    background-color 180ms ease;
+}
+
+.kp-nav-link:active,
+.kp-action:active {
+  transform: scale(0.98);
+}
+
+.kp-motion-card {
+  transform-style: preserve-3d;
+  transition:
+    transform 220ms cubic-bezier(0.2, 0.7, 0.2, 1),
+    box-shadow 220ms ease,
+    border-color 220ms ease;
+}
+
+.kp-product-card[data-in-cart="true"] {
+  border-color: rgb(22 132 71 / 35%);
+}
+
+.kp-product-image {
+  transition: transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.kp-discount-badge {
+  transform-origin: 80% 20%;
+  transition: transform 180ms ease;
+}
+
+.kp-quantity-pop {
+  display: inline-block;
+  animation: kp-pop 220ms ease-out both;
+}
+
+.kp-chart-bar {
+  transform-origin: bottom;
+  transition: height 520ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.kp-cart-bump {
+  animation: kp-cart-bump 420ms ease-out;
+}
+
+.kp-brand-cart {
+  transition: transform 220ms ease;
+}
+
+.kp-stagger-children > * {
+  animation: none;
+}
+
+.kp-reveal.is-visible.kp-stagger-children > * {
+  animation: kp-page-enter 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.kp-stagger-children > *:nth-child(2) {
+  animation-delay: 45ms;
+}
+
+.kp-stagger-children > *:nth-child(3) {
+  animation-delay: 90ms;
+}
+
+.kp-stagger-children > *:nth-child(4) {
+  animation-delay: 135ms;
+}
+
+.kp-stagger-children > *:nth-child(n + 5) {
+  animation-delay: 180ms;
+}
+
+.kp-grocery-hero {
+  perspective: 1100px;
+}
+
+.kp-hero-scene {
+  transform-style: preserve-3d;
+  transition: transform 380ms ease;
+}
+
+.kp-hero-basket {
+  position: absolute;
+  top: 53%;
+  left: 50%;
+  width: 240px;
+  height: 205px;
+  transform: translate(-50%, -40%) rotateY(-12deg) rotateX(5deg);
+  transform-style: preserve-3d;
+}
+
+.kp-hero-basket-handle {
+  position: absolute;
+  top: 0;
+  left: 46px;
+  width: 148px;
+  height: 104px;
+  border: 10px solid rgb(255 255 255 / 78%);
+  border-bottom: 0;
+  border-radius: 90px 90px 0 0;
+  filter: drop-shadow(0 5px 5px rgb(40 79 25 / 10%));
+}
+
+.kp-hero-basket-fruits {
+  position: absolute;
+  z-index: 1;
+  top: 24px;
+  left: 26px;
+  width: 188px;
+  height: 105px;
+}
+
+.kp-hero-basket-fruits img {
+  position: absolute;
+  width: 86px;
+  height: 86px;
+  border: 4px solid rgb(255 255 255 / 84%);
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow: 0 8px 18px rgb(40 79 25 / 15%);
+}
+
+.kp-hero-basket-fruits img:nth-child(1) {
+  top: 13px;
+  left: 3px;
+  transform: rotate(-12deg);
+}
+
+.kp-hero-basket-fruits img:nth-child(2) {
+  top: 0;
+  left: 55px;
+  transform: rotate(7deg);
+}
+
+.kp-hero-basket-fruits img:nth-child(3) {
+  top: 15px;
+  right: 0;
+  transform: rotate(12deg);
+}
+
+.kp-hero-basket-body {
+  position: absolute;
+  z-index: 2;
+  right: 25px;
+  bottom: 17px;
+  left: 25px;
+  height: 91px;
+  border: 5px solid rgb(255 255 255 / 76%);
+  border-radius: 13px 13px 28px 28px;
+  background:
+    repeating-linear-gradient(0deg, transparent 0 11px, rgb(255 232 184 / 56%) 12px 15px),
+    repeating-linear-gradient(90deg, #c57434 0 15px, #b85e28 16px 30px);
+  box-shadow: 0 18px 24px rgb(56 84 31 / 22%), inset 0 8px 12px rgb(255 255 255 / 18%);
+  transform: rotateX(-8deg);
+}
+
+.kp-hero-orbit {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 5px solid rgb(255 255 255 / 85%);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 14px 28px rgb(49 87 27 / 18%);
+  animation: kp-float 5.2s ease-in-out infinite;
+  animation-play-state: paused;
+  will-change: transform;
+}
+
+.kp-hero-orbit img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  mix-blend-mode: multiply;
+}
+
+.kp-hero-orbit--tomato {
+  top: 10%;
+  right: 23%;
+  width: 78px;
+  height: 78px;
+}
+
+.kp-hero-orbit--banana {
+  right: 7%;
+  bottom: 12%;
+  width: 82px;
+  height: 82px;
+  animation-delay: -2.2s;
+}
+
+.kp-hero-delivery {
+  position: absolute;
+  z-index: 4;
+  right: 14%;
+  bottom: 4%;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid rgb(255 255 255 / 80%);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 88%);
+  padding: 8px 12px;
+  color: #14532d;
+  font-size: 11px;
+  font-weight: 800;
+  box-shadow: 0 8px 18px rgb(49 87 27 / 12%);
+}
+
+.kp-empty-cart-icon {
+  transform: perspective(350px) rotateY(-12deg) rotateX(5deg);
+  box-shadow: 0 12px 24px rgb(22 132 71 / 12%);
+}
+
+.kp-grocery-hero.is-in-view .kp-hero-basket {
+  animation: kp-basket-enter 620ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.kp-grocery-hero.is-in-view .kp-hero-orbit {
+  animation-play-state: running;
+}
+
+.kp-grocery-hero.is-in-view .kp-hero-delivery {
+  animation: kp-float 4.8s ease-in-out infinite;
+  animation-delay: -1s;
+}
+
+.kiranapro-map-pin > div {
+  animation: kp-pin-appear 320ms ease-out both;
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .kp-nav-link:hover,
+  .kp-action:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+
+  .kp-brand-link:hover .kp-brand-cart {
+    transform: translateY(-2px) rotate(-8deg);
+  }
+
+  .kp-motion-card:hover {
+    transform: perspective(1000px) translateY(-3px) rotateX(0.5deg);
+    box-shadow: 0 14px 28px rgb(15 23 42 / 9%);
+  }
+
+  .kp-product-card:hover .kp-product-image {
+    transform: scale(1.055);
+  }
+
+  .kp-product-card:hover .kp-discount-badge {
+    transform: rotate(-3deg) scale(1.04);
+  }
+
+  .kp-grocery-hero.is-in-view .kp-hero-scene:hover {
+    transform: rotateY(-3deg) rotateX(1deg);
+  }
+}
+
+@media (max-width: 640px) {
+  .kp-page-enter {
+    animation-duration: 280ms;
+  }
+
+  .kp-motion-card:hover {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .kp-page-enter,
+  .kp-reveal.is-visible.kp-stagger-children > * {
+    animation: none !important;
+  }
+
+  .kp-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .kp-grocery-hero .kp-hero-orbit {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
 /* Thermal & A4 print media support */
 @media print {
   body {
     background: #ffffff !important;
+  }
+  .kp-page-enter,
+  .kp-reveal.is-visible.kp-stagger-children > * {
+    animation: none !important;
   }
   .no-print {
     display: none !important;

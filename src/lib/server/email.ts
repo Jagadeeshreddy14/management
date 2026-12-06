@@ -5,7 +5,7 @@ import type { Business, DeliveryOrder, Product, SaleRecord, StoreBranch } from "
 
 export interface EmailDispatchResult {
   sent: boolean;
-  provider: "resend" | "brevo" | "local_preview";
+  provider: "gmail" | "resend" | "brevo" | "local_preview";
   toEmail: string;
   subject: string;
   html: string;
@@ -118,53 +118,62 @@ function isFreeWebmailDomain(email: string): boolean {
   return /@(gmail\.com|yahoo\.com|outlook\.com|hotmail\.com|icloud\.com)$/i.test(email);
 }
 
+function requireConfiguredSender(raw: string | undefined): { from: string; email: string } {
+  const from = raw?.trim();
+  if (!from) {
+    throw new Error(
+      "Email provider is configured but EMAIL_FROM is missing. Set EMAIL_FROM to a sender verified with your provider."
+    );
+  }
+
+  const email = extractEmailAddress(from);
+  if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) {
+    throw new Error("EMAIL_FROM must contain a valid sender email address.");
+  }
+
+  const cleanedFrom = from.replace(/^["']|["']$/g, "");
+  const displayName = cleanedFrom.match(/^(.+?)\s*<[^>]+>$/)?.[1]?.trim();
+  return {
+    from: displayName ? `${displayName} <${email}>` : email,
+    email,
+  };
+}
+
 async function sendViaResend(params: {
   apiKey: string;
   from: string;
-  businessName: string;
   toEmail: string;
   subject: string;
   html: string;
 }): Promise<EmailDispatchResult> {
-  const postResend = (fromHeader: string) =>
-    fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${params.apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: fromHeader,
-        to: [params.toEmail],
-        subject: params.subject,
-        html: params.html,
-      }),
-    });
+  const senderEmail = extractEmailAddress(params.from);
+  if (isFreeWebmailDomain(senderEmail)) {
+    throw new Error(
+      "Resend requires a sender on a verified domain. Set EMAIL_FROM to that address or configure Brevo with a verified sender."
+    );
+  }
 
-  const initialAddr = extractEmailAddress(params.from);
-  const initialFrom = isFreeWebmailDomain(initialAddr)
-    ? `${params.businessName} <onboarding@resend.dev>`
-    : params.from;
-
-  let res = await postResend(initialFrom);
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${params.apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from: params.from,
+      to: [params.toEmail],
+      subject: params.subject,
+      html: params.html,
+    }),
+  });
   if (!res.ok) {
     const errText = await res.text();
     const isDomainNotVerified =
       res.status === 403 && /domain is not verified/i.test(errText);
-    if (isDomainNotVerified && !initialFrom.includes("onboarding@resend.dev")) {
-      res = await postResend(`${params.businessName} <onboarding@resend.dev>`);
-      if (res.ok) {
-        return {
-          sent: true,
-          provider: "resend",
-          toEmail: params.toEmail,
-          subject: params.subject,
-          html: params.html,
-          message: `Invoice emailed to ${params.toEmail} via Resend (sandbox sender onboarding@resend.dev).`,
-        };
-      }
-      const retryErr = await res.text();
-      throw new Error(`Resend API error: ${retryErr}`);
+    if (isDomainNotVerified) {
+      throw new Error(
+        "Resend sender domain is not verified. Verify the EMAIL_FROM domain in Resend before sending live email."
+      );
     }
     throw new Error(`Resend API error: ${errText}`);
   }
@@ -215,6 +224,173 @@ async function sendViaBrevo(params: {
   };
 }
 
+type LiveEmailProvider = "gmail" | "resend" | "brevo";
+
+function getSelectedEmailProvider(): LiveEmailProvider | undefined {
+  const provider = process.env.EMAIL_PROVIDER?.trim().toLowerCase();
+  if (!provider) return undefined;
+  if (provider === "gmail" || provider === "resend" || provider === "brevo") {
+    return provider;
+  }
+  throw new Error("EMAIL_PROVIDER must be gmail, resend, or brevo.");
+}
+
+async function getGmailAccessToken(): Promise<string> {
+  const clientId = process.env.GMAIL_OAUTH_CLIENT_ID?.trim();
+  const clientSecret = process.env.GMAIL_OAUTH_CLIENT_SECRET?.trim();
+  const refreshToken = process.env.GMAIL_REFRESH_TOKEN?.trim();
+  if (!clientId || !clientSecret || !refreshToken) {
+    const missing = [
+      !clientId && "GMAIL_OAUTH_CLIENT_ID",
+      !clientSecret && "GMAIL_OAUTH_CLIENT_SECRET",
+      !refreshToken && "GMAIL_REFRESH_TOKEN",
+    ].filter(Boolean);
+    throw new Error(`Gmail API is missing OAuth configuration: ${missing.join(", ")}.`);
+  }
+
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      refresh_token: refreshToken,
+      grant_type: "refresh_token",
+    }).toString(),
+  });
+  const responseText = await response.text();
+  let responseBody: unknown;
+  try {
+    responseBody = JSON.parse(responseText);
+  } catch {
+    responseBody = undefined;
+  }
+
+  if (!response.ok) {
+    const errorCode =
+      typeof responseBody === "object" &&
+      responseBody !== null &&
+      "error" in responseBody &&
+      typeof responseBody.error === "string"
+        ? `: ${responseBody.error}`
+        : "";
+    throw new Error(
+      `Google OAuth token refresh failed (HTTP ${response.status}${errorCode}). Check the Gmail OAuth client and refresh token.`
+    );
+  }
+
+  if (
+    typeof responseBody !== "object" ||
+    responseBody === null ||
+    !("access_token" in responseBody) ||
+    typeof responseBody.access_token !== "string"
+  ) {
+    throw new Error("Google OAuth returned no access token.");
+  }
+  return responseBody.access_token;
+}
+
+function encodeMimeHeader(value: string): string {
+  return `=?UTF-8?B?${Buffer.from(value, "utf8").toString("base64")}?=`;
+}
+
+async function sendViaGmail(params: {
+  from: { email: string; displayName?: string };
+  businessName: string;
+  toEmail: string;
+  subject: string;
+  html: string;
+}): Promise<EmailDispatchResult> {
+  const toEmail = params.toEmail.trim();
+  if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(toEmail)) {
+    throw new Error("A valid recipient email address is required.");
+  }
+
+  const htmlBody = Buffer.from(params.html, "utf8")
+    .toString("base64")
+    .match(/.{1,76}/g)
+    ?.join("\r\n") ?? "";
+  const fromName = params.from.displayName || params.businessName;
+  const mimeMessage = [
+    `From: ${encodeMimeHeader(fromName)} <${params.from.email}>`,
+    `To: ${toEmail}`,
+    `Subject: ${encodeMimeHeader(params.subject)}`,
+    "MIME-Version: 1.0",
+    "Content-Type: text/html; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    htmlBody,
+  ].join("\r\n");
+  const raw = Buffer.from(mimeMessage, "utf8").toString("base64url");
+  const accessToken = await getGmailAccessToken();
+  const response = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ raw }),
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      `Gmail API rejected the email (HTTP ${response.status}). Check the OAuth account and Gmail sender alias.`
+    );
+  }
+
+  return {
+    sent: true,
+    provider: "gmail",
+    toEmail,
+    subject: params.subject,
+    html: params.html,
+    message: `Gmail accepted the email request for ${toEmail}; this confirms API acceptance, not inbox delivery.`,
+  };
+}
+
+async function sendWithSelectedProvider(params: {
+  toEmail: string;
+  subject: string;
+  html: string;
+  businessName: string;
+}): Promise<EmailDispatchResult | undefined> {
+  const provider = getSelectedEmailProvider();
+  if (!provider) return undefined;
+
+  const sender = requireConfiguredSender(process.env.EMAIL_FROM);
+  if (provider === "gmail") {
+    return sendViaGmail({
+      from: sender,
+      businessName: params.businessName,
+      toEmail: params.toEmail,
+      subject: params.subject,
+      html: params.html,
+    });
+  }
+  if (provider === "resend") {
+    const apiKey = process.env.RESEND_API_KEY?.trim();
+    if (!apiKey) throw new Error("EMAIL_PROVIDER=resend requires RESEND_API_KEY.");
+    return sendViaResend({
+      apiKey,
+      from: sender.from,
+      toEmail: params.toEmail,
+      subject: params.subject,
+      html: params.html,
+    });
+  }
+
+  const apiKey = process.env.BREVO_API_KEY?.trim();
+  if (!apiKey) throw new Error("EMAIL_PROVIDER=brevo requires BREVO_API_KEY.");
+  return sendViaBrevo({
+    apiKey,
+    from: sender.from,
+    businessName: params.businessName,
+    toEmail: params.toEmail,
+    subject: params.subject,
+    html: params.html,
+  });
+}
+
 export async function sendInvoiceEmail(params: {
   toEmail: string;
   sale: SaleRecord;
@@ -225,33 +401,42 @@ export async function sendInvoiceEmail(params: {
     params.sale.grandTotalPaise
   )})`;
   const html = renderInvoiceEmailHtml(params.sale, params.business, params.branch);
+  const selectedProviderResult = await sendWithSelectedProvider({
+    toEmail: params.toEmail,
+    subject,
+    html,
+    businessName: params.business.name,
+  });
+  if (selectedProviderResult) return selectedProviderResult;
+
   const configuredFrom = process.env.EMAIL_FROM?.trim();
-  const configuredFromAddr = configuredFrom ? extractEmailAddress(configuredFrom) : "";
 
   const resendKey = process.env.RESEND_API_KEY?.trim();
   const brevoKey = process.env.BREVO_API_KEY?.trim();
 
   if (!resendKey && !brevoKey) {
     return {
-      sent: true,
+      sent: false,
       provider: "local_preview",
       toEmail: params.toEmail,
       subject,
       html,
-      message: `Invoice email prepared for ${params.toEmail} (add RESEND_API_KEY or BREVO_API_KEY in .env for live email delivery).`,
+      message: `Email not sent to ${params.toEmail}; this is a local preview. Configure RESEND_API_KEY or BREVO_API_KEY and a verified EMAIL_FROM sender for live delivery.`,
     };
   }
 
+  const sender = requireConfiguredSender(configuredFrom);
+
   // If EMAIL_FROM is a personal webmail (e.g. @gmail.com), prefer Brevo first since Resend forbids unverified webmail domains.
   const preferBrevoFirst =
-    Boolean(brevoKey) && Boolean(configuredFromAddr) && isFreeWebmailDomain(configuredFromAddr);
+    Boolean(brevoKey) && isFreeWebmailDomain(sender.email);
 
   const attempts: Array<() => Promise<EmailDispatchResult>> = [];
   if (preferBrevoFirst && brevoKey) {
     attempts.push(() =>
       sendViaBrevo({
         apiKey: brevoKey,
-        from: configuredFrom || `${params.business.name} <billing@pavantraders.in>`,
+        from: sender.from,
         businessName: params.business.name,
         toEmail: params.toEmail,
         subject,
@@ -262,8 +447,7 @@ export async function sendInvoiceEmail(params: {
       attempts.push(() =>
         sendViaResend({
           apiKey: resendKey,
-          from: configuredFrom || `${params.business.name} <onboarding@resend.dev>`,
-          businessName: params.business.name,
+          from: sender.from,
           toEmail: params.toEmail,
           subject,
           html,
@@ -275,8 +459,7 @@ export async function sendInvoiceEmail(params: {
       attempts.push(() =>
         sendViaResend({
           apiKey: resendKey,
-          from: configuredFrom || `${params.business.name} <onboarding@resend.dev>`,
-          businessName: params.business.name,
+          from: sender.from,
           toEmail: params.toEmail,
           subject,
           html,
@@ -287,7 +470,7 @@ export async function sendInvoiceEmail(params: {
       attempts.push(() =>
         sendViaBrevo({
           apiKey: brevoKey,
-          from: configuredFrom || `${params.business.name} <billing@pavantraders.in>`,
+          from: sender.from,
           businessName: params.business.name,
           toEmail: params.toEmail,
           subject,
@@ -315,31 +498,34 @@ async function dispatchHtmlEmail(params: {
   html: string;
   businessName: string;
 }): Promise<EmailDispatchResult> {
+  const selectedProviderResult = await sendWithSelectedProvider(params);
+  if (selectedProviderResult) return selectedProviderResult;
+
   const configuredFrom = process.env.EMAIL_FROM?.trim();
-  const configuredFromAddr = configuredFrom ? extractEmailAddress(configuredFrom) : "";
   const resendKey = process.env.RESEND_API_KEY?.trim();
   const brevoKey = process.env.BREVO_API_KEY?.trim();
 
   if (!resendKey && !brevoKey) {
     return {
-      sent: true,
+      sent: false,
       provider: "local_preview",
       toEmail: params.toEmail,
       subject: params.subject,
       html: params.html,
-      message: `Notification email prepared for ${params.toEmail} (local preview).`,
+      message: `Email not sent to ${params.toEmail}; this is a local preview. Configure an email provider API key and a verified EMAIL_FROM sender for live delivery.`,
     };
   }
 
+  const sender = requireConfiguredSender(configuredFrom);
   const preferBrevoFirst =
-    Boolean(brevoKey) && Boolean(configuredFromAddr) && isFreeWebmailDomain(configuredFromAddr);
+    Boolean(brevoKey) && isFreeWebmailDomain(sender.email);
 
   const attempts: Array<() => Promise<EmailDispatchResult>> = [];
   if (preferBrevoFirst && brevoKey) {
     attempts.push(() =>
       sendViaBrevo({
         apiKey: brevoKey,
-        from: configuredFrom || `${params.businessName} <billing@pavantraders.in>`,
+        from: sender.from,
         businessName: params.businessName,
         toEmail: params.toEmail,
         subject: params.subject,
@@ -351,8 +537,7 @@ async function dispatchHtmlEmail(params: {
     attempts.push(() =>
       sendViaResend({
         apiKey: resendKey,
-        from: configuredFrom || `${params.businessName} <onboarding@resend.dev>`,
-        businessName: params.businessName,
+        from: sender.from,
         toEmail: params.toEmail,
         subject: params.subject,
         html: params.html,
@@ -363,7 +548,7 @@ async function dispatchHtmlEmail(params: {
     attempts.push(() =>
       sendViaBrevo({
         apiKey: brevoKey,
-        from: configuredFrom || `${params.businessName} <billing@pavantraders.in>`,
+        from: sender.from,
         businessName: params.businessName,
         toEmail: params.toEmail,
         subject: params.subject,

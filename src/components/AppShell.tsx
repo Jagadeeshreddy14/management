@@ -128,7 +128,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [loading, user, isAuthPage, pathname, router]);
 
   if (isAuthPage) {
-    return <>{children}</>;
+    return (
+      <div key={pathname} className="kp-page-enter min-h-screen">
+        {children}
+      </div>
+    );
   }
 
   if (loading || !user) {
@@ -168,7 +172,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // Keep the customer storefront navigation separate from the Admin workspace.
   if (user.role === "customer") {
     return (
-      <div className="min-h-screen bg-[#F4F7F4] text-[#202820]">
+      <div key={pathname} className="min-h-screen bg-[#F4F7F4] text-[#202820]">
         {children}
       </div>
     );
@@ -200,7 +204,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
+                className={`kp-nav-link flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
                   active
                     ? "bg-teal-50 text-teal-800 ring-1 ring-teal-700/15"
                     : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
@@ -326,7 +330,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {hasPermission(user.role, "pos:bill") && pathname !== "/pos" && (
               <Link
                 href="/pos"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-teal-800"
+                className="kp-action inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-teal-800"
               >
                 <ShoppingCart className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">New Bill</span>
@@ -342,7 +346,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 p-3 sm:p-5">
+        <main
+          key={pathname}
+          className="kp-page-enter mx-auto w-full max-w-[1440px] flex-1 p-3 sm:p-5"
+        >
           {children}
         </main>
       </div>
@@ -354,7 +361,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="fixed inset-0 bg-slate-900/40"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="relative z-10 flex w-72 max-w-[82vw] flex-col bg-white shadow-2xl">
+          <div className="kp-modal-enter relative z-10 flex w-72 max-w-[82vw] flex-col bg-white shadow-2xl">
             <div className="flex h-14 items-center justify-between border-b border-slate-200 px-4">
               <span className="font-bold text-slate-900">{business?.name || "KiranaPro"}</span>
               <button
@@ -395,7 +402,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     key={item.href}
                     href={item.href}
                     onClick={() => setMobileMenuOpen(false)}
-                    className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium ${
+                    className={`kp-nav-link flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium ${
                       active
                         ? "bg-teal-50 text-teal-800"
                         : "text-slate-700 hover:bg-slate-100"
@@ -438,7 +445,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Link
               key={item.href}
               href={item.href}
-              className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold ${
+              className={`kp-nav-link flex flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold ${
                 active ? "text-teal-700" : "text-slate-500"
               }`}
             >

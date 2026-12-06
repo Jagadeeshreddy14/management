@@ -193,7 +193,7 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
   const currentStage = getStageIndex(order.status);
 
   return (
-    <div className="overflow-hidden rounded-[12px] border border-[#168447]/20 bg-white">
+    <div className="kp-motion-card overflow-hidden rounded-[12px] border border-[#168447]/20 bg-white">
       {/* Solid #168447 Header (Zero gradients) */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-[#168447] px-4 py-3 text-white">
         <div className="flex items-center gap-2.5">

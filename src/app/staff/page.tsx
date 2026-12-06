@@ -80,7 +80,7 @@ export default function StaffPage() {
             {pendingStaff.map((s) => (
               <div
                 key={s.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-white p-3 text-xs"
+                className="kp-motion-card flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-white p-3 text-xs"
               >
                 <div>
                   <div className="font-bold text-slate-900">
@@ -125,7 +125,7 @@ export default function StaffPage() {
           {activeOrDisabled.map((member) => (
             <div
               key={member.id}
-              className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+              className="kp-motion-card flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
             >
               <div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -215,7 +215,7 @@ export default function StaffPage() {
             {auditLogs.map((log) => (
               <div
                 key={log.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2"
+                className="kp-motion-card flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2"
               >
                 <div>
                   <span className="font-bold text-slate-800">{log.action}</span> ·{" "}

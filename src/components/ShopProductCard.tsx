@@ -71,11 +71,14 @@ export function ShopProductCard({
       : 0;
 
   return (
-    <div className="relative flex flex-col justify-between rounded-[12px] border border-slate-200 bg-white p-3 transition hover:border-[#168447] hover:shadow-sm">
+    <div
+      data-in-cart={qtyInCart > 0}
+      className="kp-product-card kp-motion-card relative flex flex-col justify-between rounded-[12px] border border-slate-200 bg-white p-3 transition hover:border-[#168447] hover:shadow-sm"
+    >
       {/* Discount badge (#F59E0B) + Wishlist Heart */}
       <div className="flex items-start justify-between gap-1">
         {discountPct > 0 ? (
-          <span className="rounded-[6px] bg-[#F59E0B] px-1.5 py-0.5 text-[10px] font-bold text-[#202820]">
+          <span className="kp-discount-badge rounded-[6px] bg-[#F59E0B] px-1.5 py-0.5 text-[10px] font-bold text-[#202820]">
             {discountPct}% OFF
           </span>
         ) : (
@@ -85,7 +88,7 @@ export function ShopProductCard({
           type="button"
           onClick={onToggleWishlist}
           aria-label={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
-          className="rounded-full p-1 text-slate-400 transition hover:bg-[#F4F7F4] hover:text-rose-600"
+          className="kp-action rounded-full p-1 text-slate-400 transition hover:bg-[#F4F7F4] hover:text-rose-600"
         >
           <Heart
             className={`h-4 w-4 ${isWishlisted ? "fill-rose-500 text-rose-500" : ""}`}
@@ -106,7 +109,7 @@ export function ShopProductCard({
               alt={product.name}
               loading="lazy"
               onError={() => setImgFailed(true)}
-              className="h-full w-full object-contain p-1.5 transition duration-200 group-hover:scale-105"
+              className="kp-product-image h-full w-full object-contain p-1.5 transition duration-200 group-hover:scale-105"
             />
           ) : (
             <span className="text-4xl select-none" aria-hidden="true">
@@ -155,7 +158,7 @@ export function ShopProductCard({
             type="button"
             disabled={out}
             onClick={onAdd}
-            className="rounded-[10px] border border-[#168447] bg-white px-3.5 py-1.5 text-xs font-bold text-[#168447] transition hover:bg-[#168447] hover:text-white disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
+            className="kp-action rounded-[10px] border border-[#168447] bg-white px-3.5 py-1.5 text-xs font-bold text-[#168447] transition hover:bg-[#168447] hover:text-white disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
           >
             ADD
           </button>
@@ -169,7 +172,7 @@ export function ShopProductCard({
             >
               <Minus className="h-3.5 w-3.5" />
             </button>
-            <span className="min-w-[20px] text-center text-xs font-bold">
+            <span key={qtyInCart} className="kp-quantity-pop min-w-[20px] text-center text-xs font-bold">
               {qtyInCart}
             </span>
             <button
