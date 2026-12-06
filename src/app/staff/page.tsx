@@ -53,12 +53,15 @@ export default function StaffPage() {
   const activeOrDisabled = staff.filter((s) => s.status !== "pending_approval");
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
+        <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.18em] text-teal-700">
+          People &amp; access
+        </div>
+        <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
           Staff, Roles &amp; Approvals
         </h1>
-        <p className="text-xs text-slate-500 sm:text-sm">
+        <p className="mt-1 text-xs text-slate-500 sm:text-sm">
           Approve newly registered staff, assign branch roles &amp; inspect activity logs
         </p>
       </div>
@@ -115,7 +118,7 @@ export default function StaffPage() {
       )}
 
       {/* Staff Directory */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
         <div className="mb-3 flex items-center gap-2">
           <Shield className="h-4 w-4 text-teal-700" />
           <h2 className="text-sm font-bold text-slate-900">Team Members</h2>
@@ -204,7 +207,7 @@ export default function StaffPage() {
 
       {/* Audit Logs */}
       {auditLogs.length > 0 && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
           <div className="mb-3 flex items-center gap-2">
             <Activity className="h-4 w-4 text-teal-700" />
             <h2 className="text-sm font-bold text-slate-900">

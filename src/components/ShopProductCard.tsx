@@ -158,6 +158,7 @@ export function ShopProductCard({
             type="button"
             disabled={out}
             onClick={onAdd}
+            aria-label={`Add ${product.name} to cart`}
             className="kp-action rounded-[10px] border border-[#168447] bg-white px-3.5 py-1.5 text-xs font-bold text-[#168447] transition hover:bg-[#168447] hover:text-white disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
           >
             ADD

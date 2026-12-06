@@ -2,6 +2,34 @@
 @import "leaflet/dist/leaflet.css";
 @import "maplibre-gl/dist/maplibre-gl.css";
 
+@theme {
+  --font-sans: var(--font-inter), "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-manrope), var(--font-inter), "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --color-white: #fffefa;
+  --color-slate-50: #f7f6ef;
+  --color-slate-100: #f0eee5;
+  --color-slate-200: #e5e2d7;
+  --color-slate-300: #d5d1c4;
+  --color-slate-400: #a7aa9f;
+  --color-slate-500: #7a8178;
+  --color-slate-600: #626b62;
+  --color-slate-700: #465047;
+  --color-slate-800: #2b382e;
+  --color-slate-900: #19271e;
+  --color-slate-950: #101b14;
+  --color-teal-50: #edf5ed;
+  --color-teal-100: #dcebdd;
+  --color-teal-200: #bfdcc5;
+  --color-teal-300: #91c3a0;
+  --color-teal-400: #60a978;
+  --color-teal-500: #39895a;
+  --color-teal-600: #277248;
+  --color-teal-700: #1e603c;
+  --color-teal-800: #184d32;
+  --color-teal-900: #143f2b;
+  --color-teal-950: #0c281a;
+}
+
 /* Keep Leaflet internal panes isolated inside their map container so modals & headers always stay above */
 .leaflet-container {
   position: relative;
@@ -12,20 +40,37 @@
 }
 
 :root {
-  --bg-page: #f8fafc;
-  --bg-card: #ffffff;
-  --text-main: #0f172a;
-  --text-muted: #64748b;
-  --brand: #0f766e;
-  --brand-hover: #0d5f59;
-  --border: #e2e8f0;
+  --bg-page: #f7f6ef;
+  --bg-card: #fffefa;
+  --text-main: #19271e;
+  --text-muted: #626b62;
+  --brand: #1e603c;
+  --brand-hover: #184d32;
+  --accent: #c97b35;
+  --border: #e5e2d7;
 }
 
 body {
   background-color: var(--bg-page);
   color: var(--text-main);
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-sans);
   -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+}
+
+::selection {
+  background: #dcebdd;
+  color: #143f2b;
+}
+
+:focus-visible {
+  outline: 2px solid #c97b35;
+  outline-offset: 2px;
 }
 
 @keyframes kp-page-enter {

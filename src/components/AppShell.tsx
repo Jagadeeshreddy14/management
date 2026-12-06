@@ -22,6 +22,8 @@ import {
   Truck,
   ShoppingBag,
   ScanBarcode,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
 import {
@@ -76,6 +78,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   } = useAppStore();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<Event & { prompt?: () => Promise<void> } | null>(null);
 
@@ -177,7 +180,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // Keep the customer storefront navigation separate from the Admin workspace.
   if (user.role === "customer") {
     return (
-      <div key={pathname} className="min-h-screen bg-[#F4F7F4] text-[#202820]">
+      <div key={pathname} className="min-h-screen bg-[#f7f6ef] text-[#202820]">
         {children}
       </div>
     );
@@ -186,19 +189,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 lg:flex-row">
       {/* Desktop / Laptop Sidebar (1024px+) */}
-      <aside className="no-print sticky top-0 hidden h-screen shrink-0 lg:flex lg:w-64 lg:flex-col lg:border-r lg:border-slate-200 lg:bg-white">
-        <div className="flex h-16 items-center gap-3 border-b border-slate-200 px-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-700 font-bold text-white shadow-sm">
+      <aside
+        className={`no-print sticky top-0 hidden h-screen shrink-0 flex-col border-r border-[#294a37] bg-[#173b2b] text-white transition-[width] duration-200 lg:flex ${
+          sidebarCollapsed ? "lg:w-[76px]" : "lg:w-64"
+        }`}
+      >
+        <div className={`flex h-16 items-center gap-3 border-b border-white/10 ${sidebarCollapsed ? "justify-center px-2" : "px-5"}`}>
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#e5f0df] font-bold text-[#184d32] shadow-sm">
             K
           </div>
-          <div className="min-w-0">
-            <div className="truncate text-sm font-bold text-slate-900">
-              {business?.name || "KiranaPro"}
+          {!sidebarCollapsed && (
+            <div className="min-w-0">
+              <div className="truncate text-sm font-bold text-white">
+                {business?.name || "KiranaPro"}
+              </div>
+              <div className="text-[11px] font-medium text-[#c2d7c5]">
+                Everyday retail, in control
+              </div>
             </div>
-            <div className="text-[11px] font-medium text-teal-700">
-              Kirana ERP + POS
-            </div>
-          </div>
+          )}
         </div>
 
         <nav aria-label="Primary navigation" className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
@@ -209,33 +218,43 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
+                title={sidebarCollapsed ? item.label : undefined}
+                aria-label={sidebarCollapsed ? item.label : undefined}
                 className={`kp-nav-link flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
                   active
-                    ? "bg-teal-50 text-teal-800 ring-1 ring-teal-700/15"
-                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                    ? "bg-[#f3f4e9] text-[#173b2b] shadow-sm"
+                    : "text-white/75 hover:bg-white/10 hover:text-white"
                 }`}
               >
                 <Icon className="h-4.5 w-4.5 shrink-0" />
-                <span>{item.label}</span>
+                {!sidebarCollapsed && <span>{item.label}</span>}
               </Link>
             );
           })}
         </nav>
 
-        <div className="border-t border-slate-200 p-3">
-          <div className="rounded-xl bg-slate-50 p-3">
-            <div className="truncate text-xs font-semibold text-slate-900">{user.name}</div>
-            <div className="text-[11px] text-slate-500">{getRoleLabel(user.role)}</div>
+        <div className="border-t border-white/10 p-3">
+          <div className={`rounded-xl border border-white/10 bg-white/5 p-3 ${sidebarCollapsed ? "flex justify-center" : ""}`}>
+            {!sidebarCollapsed && (
+              <>
+                <div className="truncate text-xs font-semibold text-white">{user.name}</div>
+                <div className="text-[11px] text-[#c2d7c5]">{getRoleLabel(user.role)}</div>
+              </>
+            )}
             <button
               type="button"
+              title={sidebarCollapsed ? "Sign out" : undefined}
+              aria-label={sidebarCollapsed ? "Sign out" : undefined}
               onClick={async () => {
                 await logout();
                 router.replace("/login");
               }}
-              className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              className={`flex items-center justify-center gap-1.5 rounded-lg border border-white/20 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/10 ${
+                sidebarCollapsed ? "" : "mt-2.5 w-full"
+              }`}
             >
               <LogOut className="h-3.5 w-3.5" />
-              Sign Out
+              {!sidebarCollapsed && "Sign Out"}
             </button>
           </div>
         </div>
@@ -244,7 +263,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col pb-16 lg:pb-0">
         {/* Top Utility Header */}
-        <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-3 backdrop-blur-xs sm:px-5">
+        <header className="no-print sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-slate-200 bg-[#fffefa]/95 px-3 backdrop-blur-xs sm:px-5">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -254,6 +273,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               aria-label="Open navigation menu"
             >
               <Menu className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+              aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-expanded={!sidebarCollapsed}
+              className="hidden rounded-lg p-2 text-slate-600 transition hover:bg-slate-100 lg:inline-flex"
+            >
+              {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
             </button>
             <div className="flex items-center gap-2 lg:hidden">
               <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-teal-700 text-xs font-bold text-white">
@@ -266,7 +294,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             {/* Multi-branch switcher */}
             {accessibleBranches.length > 0 && (
-              <div className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 sm:flex">
+              <div className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 sm:flex">
                 <Store className="h-3.5 w-3.5 text-teal-700" />
                 <select
                   value={activeStoreId}
@@ -289,7 +317,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => installPrompt.prompt?.()}
-                className="hidden items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100 sm:inline-flex"
+                className="hidden items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 sm:inline-flex"
               >
                 <Download className="h-3.5 w-3.5" />
                 Install App
@@ -335,7 +363,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {hasPermission(user.role, "pos:bill") && pathname !== "/pos" && (
               <Link
                 href="/pos"
-                className="kp-action inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-teal-800"
+                className="kp-action inline-flex items-center gap-1.5 rounded-lg bg-teal-800 px-3 py-2 text-xs font-semibold text-white shadow-xs hover:bg-teal-900"
               >
                 <ShoppingCart className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">New Bill</span>
@@ -366,13 +394,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="fixed inset-0 bg-slate-900/40"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="kp-modal-enter relative z-10 flex w-72 max-w-[82vw] flex-col bg-white shadow-2xl">
-            <div className="flex h-14 items-center justify-between border-b border-slate-200 px-4">
-              <span className="font-bold text-slate-900">{business?.name || "KiranaPro"}</span>
+          <div className="kp-modal-enter relative z-10 flex w-72 max-w-[82vw] flex-col bg-[#173b2b] text-white shadow-2xl">
+            <div className="flex h-14 items-center justify-between border-b border-white/10 px-4">
+              <span className="font-bold text-white">{business?.name || "KiranaPro"}</span>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                className="rounded-lg p-1.5 text-white/75 hover:bg-white/10 hover:text-white"
                 aria-label="Close navigation menu"
               >
                 <X className="h-5 w-5" />
@@ -380,14 +408,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             {accessibleBranches.length > 0 && (
-              <div className="border-b border-slate-200 p-3">
-                <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">
+              <div className="border-b border-white/10 p-3">
+                <label className="mb-1 block text-[11px] font-semibold uppercase text-[#c2d7c5]">
                   Active Branch
                 </label>
                 <select
                   value={activeStoreId}
                   onChange={(e) => setActiveStoreId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-800"
+                  className="w-full rounded-lg border border-white/15 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800"
                 >
                   {accessibleBranches.map((b) => (
                     <option key={b.id} value={b.id}>
@@ -409,8 +437,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     onClick={() => setMobileMenuOpen(false)}
                     className={`kp-nav-link flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium ${
                       active
-                        ? "bg-teal-50 text-teal-800"
-                        : "text-slate-700 hover:bg-slate-100"
+                        ? "bg-[#f3f4e9] text-[#173b2b]"
+                        : "text-white/75 hover:bg-white/10 hover:text-white"
                     }`}
                   >
                     <Icon className="h-4.5 w-4.5" />
@@ -420,8 +448,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               })}
             </nav>
 
-            <div className="border-t border-slate-200 p-3">
-              <div className="mb-2 text-xs font-semibold text-slate-900">
+            <div className="border-t border-white/10 p-3">
+              <div className="mb-2 text-xs font-semibold text-white">
                 {user.name} · {getRoleLabel(user.role)}
               </div>
               <button
@@ -431,7 +459,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   setMobileMenuOpen(false);
                   router.replace("/login");
                 }}
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/20 px-3 py-2 text-xs font-semibold text-white hover:bg-white/10"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 Sign Out
@@ -442,7 +470,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Mobile Bottom Navigation (320-1023px) */}
-      <nav className="no-print fixed inset-x-0 bottom-0 z-30 flex h-15 items-center justify-around border-t border-slate-200 bg-white lg:hidden">
+      <nav className="no-print fixed inset-x-0 bottom-0 z-30 flex h-15 items-center justify-around border-t border-slate-200 bg-[#fffefa] lg:hidden">
         {mobileNavItems.map((item) => {
           const Icon = item.icon;
           const active = item.href === activeNavHref;

@@ -154,10 +154,12 @@ export default function CustomerShopPage() {
   const [message, setMessage] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [cartFeedback, setCartFeedback] = useState("");
   const desktopSearchRef = useRef<HTMLInputElement>(null);
   const heroRef = useRef<HTMLElement | null>(null);
   const previousCartCountRef = useRef(0);
   const cartBumpTimerRef = useRef<number | null>(null);
+  const cartFeedbackTimerRef = useRef<number | null>(null);
 
   const loadAll = async () => {
     setLoading(true);
@@ -222,6 +224,15 @@ export default function CustomerShopPage() {
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeStoreId]);
+
+  useEffect(
+    () => () => {
+      if (cartFeedbackTimerRef.current !== null) {
+        window.clearTimeout(cartFeedbackTimerRef.current);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (section !== "home" || loading) {
@@ -490,6 +501,14 @@ export default function CustomerShopPage() {
       ...prev,
       [p.id]: Math.min(p.stockQuantity, (prev[p.id] ?? 0) + 1),
     }));
+    setCartFeedback(p.name);
+    if (cartFeedbackTimerRef.current !== null) {
+      window.clearTimeout(cartFeedbackTimerRef.current);
+    }
+    cartFeedbackTimerRef.current = window.setTimeout(() => {
+      setCartFeedback("");
+      cartFeedbackTimerRef.current = null;
+    }, 2400);
   };
   const decOne = (productId: string) => {
     setCart((prev) => ({
@@ -1193,7 +1212,7 @@ export default function CustomerShopPage() {
 
   return (
     <div
-      className={`min-h-screen bg-[#F4F7F4] pb-28 text-[#202820] lg:pb-8 ${
+      className={`min-h-screen bg-[#f7f6ef] pb-28 text-[#202820] lg:pb-8 ${
         isAccountLayout ? "lg:grid lg:grid-cols-[212px_minmax(0,1fr)]" : ""
       }`}
     >
@@ -1282,7 +1301,7 @@ export default function CustomerShopPage() {
           isAccountLayout ? "lg:col-start-2" : ""
         }`}
       >
-        <div className={`bg-[#087d3e] text-white ${isAccountLayout ? "lg:hidden" : ""}`}>
+        <div className={`bg-[#173b2b] text-white ${isAccountLayout ? "lg:hidden" : ""}`}>
           <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-3 py-2.5 sm:px-5">
             <div className="flex min-w-0 items-center gap-3">
               <button
@@ -1290,7 +1309,7 @@ export default function CustomerShopPage() {
                 onClick={() => setSection("home")}
                 className="kp-action kp-brand-link flex shrink-0 items-center gap-2.5 text-left"
               >
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-[#087d3e]">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-[#173b2b]">
                   <ShoppingCart className="kp-brand-cart h-6 w-6" />
                 </span>
                 <span>
@@ -1341,7 +1360,7 @@ export default function CustomerShopPage() {
                     onClick={() => setSection(item.id)}
                     className={`kp-nav-link inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold transition ${
                       section === item.id
-                        ? "bg-white text-[#087d3e]"
+                        ? "bg-white text-[#173b2b]"
                         : "text-white hover:bg-white/10"
                     }`}
                   >
@@ -1360,7 +1379,7 @@ export default function CustomerShopPage() {
         <div
           className={`border-b ${
             isAccountLayout
-              ? "border-white/20 bg-[#087d3e] text-white"
+              ? "border-white/20 bg-[#173b2b] text-white"
               : "border-slate-200 bg-white"
           }`}
         >
@@ -1604,17 +1623,17 @@ export default function CustomerShopPage() {
                 <>
                   <section
                     ref={heroRef}
-                    className={`kp-grocery-hero relative isolate min-h-[220px] overflow-hidden rounded-[20px] bg-[#e8f4b7] shadow-sm sm:min-h-[235px] ${
+                    className={`kp-grocery-hero relative isolate min-h-[220px] overflow-hidden rounded-[20px] bg-[#e7edd8] shadow-sm sm:min-h-[235px] ${
                       heroInView ? "is-in-view" : ""
                     }`}
                   >
-                    <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_68%_45%,rgba(255,255,255,0.82),transparent_58%),linear-gradient(105deg,#e5f4b4_0%,#d1ed9b_55%,#a9d867_100%)]" />
+                    <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_68%_45%,rgba(255,255,255,0.82),transparent_58%),linear-gradient(105deg,#edf2e8_0%,#e0e9d7_55%,#c5d8b7_100%)]" />
                     <div className="relative flex min-h-[220px] items-center px-5 py-6 sm:min-h-[235px] sm:px-8 lg:px-12">
                       <div className="z-10 max-w-xl">
-                        <span className="inline-block rounded-full bg-[#f7b50c] px-3 py-1 text-[10px] font-extrabold uppercase tracking-wide text-[#263b20]">
+                        <span className="inline-block rounded-full bg-[#d8a845] px-3 py-1 text-[10px] font-extrabold uppercase tracking-wide text-[#263b20]">
                           Good Quality · Best Prices · Fast Delivery
                         </span>
-                        <h1 className="mt-3 max-w-lg text-3xl font-black leading-[1.05] tracking-tight text-[#14532d] sm:text-4xl lg:text-5xl">
+                        <h1 className="mt-3 max-w-lg font-display text-3xl font-bold leading-[1.05] tracking-tight text-[#173b2b] sm:text-4xl lg:text-5xl">
                           Fresh Groceries at Your Doorstep
                         </h1>
                         <div className="mt-4 flex flex-wrap gap-2">
@@ -2483,6 +2502,28 @@ export default function CustomerShopPage() {
           </div>
         )}
       </main>
+
+      {cartFeedback && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="kp-modal-enter fixed top-24 right-4 left-4 z-40 mx-auto flex max-w-sm items-center gap-3 rounded-xl border border-teal-200 bg-white px-4 py-3 text-slate-800 shadow-lg sm:left-auto"
+        >
+          <CheckCircle2 className="h-5 w-5 shrink-0 text-teal-700" />
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold">Added to your cart</div>
+            <div className="truncate text-[11px] text-slate-600">{cartFeedback}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCartFeedback("")}
+            aria-label="Dismiss add-to-cart confirmation"
+            className="rounded-md p-1 text-slate-500 hover:bg-slate-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {/* Floating Cart Summary Bar */}
       {totalItemCount > 0 && (section === "home" || section === "categories" || section === "search") && (

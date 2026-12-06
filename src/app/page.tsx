@@ -87,15 +87,18 @@ export default function DashboardPage() {
   );
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Header & Filters */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
-            Admin Control Center
+          <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.18em] text-teal-700">
+            Business overview
+          </div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+            Operations dashboard
           </h1>
-          <p className="text-xs text-slate-500 sm:text-sm">
-            Real-time sales, stock alerts, GST &amp; multi-branch overview
+          <p className="mt-1 text-xs text-slate-500 sm:text-sm">
+            Your sales, stock health, and branch activity at a glance.
           </p>
         </div>
 
@@ -228,7 +231,7 @@ export default function DashboardPage() {
       {/* Charts & Breakdown */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {/* 7-day sales bar chart */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-2">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-2">
           <div className="mb-4 flex items-center justify-between">
             <div>
               <h2 className="text-sm font-bold text-slate-900">7-Day Sales Trend</h2>
@@ -261,7 +264,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Payment method breakdown */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
           <h2 className="mb-3 text-sm font-bold text-slate-900">
             Payment Method Breakdown
           </h2>
@@ -294,7 +297,7 @@ export default function DashboardPage() {
 
       {/* Bottom Grid: Alerts + Top Products + Recent Invoices */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-bold text-slate-900">
               Reorder &amp; Expiry Alerts
@@ -345,7 +348,7 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
           <h2 className="mb-3 text-sm font-bold text-slate-900">Top Selling Products</h2>
           <div className="space-y-2.5">
             {(data?.topProducts ?? []).map((p, i) => (
@@ -370,7 +373,7 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-bold text-slate-900">Recent Invoices</h2>
             <Link
@@ -438,7 +441,7 @@ function KpiCard({
   }[tone];
 
   return (
-    <div className="kp-motion-card rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+    <div className="kp-motion-card rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold text-slate-500">{title}</span>
         <span className={`rounded-lg p-1.5 ${bg}`}>{icon}</span>

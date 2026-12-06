@@ -1,11 +1,23 @@
 import type { Metadata, Viewport } from "next";
+import { Inter, Manrope } from "next/font/google";
 import "./globals.css";
 import { AppShell } from "@/components/AppShell";
 
+const inter = Inter({
+  subsets: ["latin"],
+  variable: "--font-inter",
+  display: "swap",
+});
+const manrope = Manrope({
+  subsets: ["latin"],
+  variable: "--font-manrope",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "KiranaPro — Kirana Store ERP, POS & Multi-Branch Operations",
+  title: "KiranaPro — Everyday Essentials, Delivered Better",
   description:
-    "Unified responsive Kirana store ERP, barcode POS billing, GST invoicing, FEFO batch inventory, and offline-first sync PWA.",
+    "Shop everyday groceries and manage your store operations with KiranaPro.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
@@ -17,7 +29,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#0f766e",
+  themeColor: "#184d32",
 };
 
 export default function RootLayout({
@@ -27,7 +39,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="min-h-screen bg-slate-50 text-slate-900 antialiased">
+      <body className={`${inter.variable} ${manrope.variable} min-h-screen bg-slate-50 text-slate-900 antialiased`}>
         <AppShell>{children}</AppShell>
       </body>
     </html>
