@@ -101,9 +101,15 @@ export default function RegisterPage() {
                   Could not check store setup. Please try again later.
                 </p>
               ) : setupRequired ? (
-                <p role="status" className="text-sm text-slate-700">
-                  Customer registration will be available after an Admin sets up the store. Please contact the store administrator.
-                </p>
+                <div role="status" className="text-sm text-slate-700">
+                  <p>Customer registration will be available after the store is initialized.</p>
+                  <Link
+                    href="/initial-admin-setup"
+                    className="mt-2 inline-block font-semibold text-teal-700 hover:underline"
+                  >
+                    One-time workspace initialization
+                  </Link>
+                </div>
               ) : (
                 <>
                   <div>

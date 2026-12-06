@@ -31,6 +31,7 @@ import {
   hasPermission,
   isPortalLoginRole,
 } from "@/lib/rbac";
+import { adminBootstrapSchema, registerSchema } from "@/lib/validation/schemas";
 import { deliveryOrderToInvoiceSale } from "@/lib/invoice";
 import { sendInvoiceEmail, sendOrderMilestoneEmail } from "@/lib/server/email";
 import { getCategoryImageUrl, getProductImageUrl } from "@/lib/product-images";
@@ -104,6 +105,28 @@ describe("Customer-only registration", () => {
     assert.equal(registerSchema.parse(customerInput).role, "customer");
     assert.equal(
       registerSchema.safeParse({ ...customerInput, role: "shop_owner" }).success,
+      false
+    );
+  });
+});
+
+describe("Initial Admin bootstrap validation", () => {
+  it("requires an Admin profile and complete business details", () => {
+    const bootstrapInput = {
+      name: "Shop Admin",
+      email: "admin@example.test",
+      phone: "9876543210",
+      password: "secure-pass",
+      businessName: "Fresh Market",
+      businessAddress: "25 Market Street",
+      businessCity: "Pune",
+      businessState: "Maharashtra",
+      businessPincode: "411001",
+    };
+
+    assert.equal(adminBootstrapSchema.safeParse(bootstrapInput).success, true);
+    assert.equal(
+      adminBootstrapSchema.safeParse({ ...bootstrapInput, businessPincode: "41100" }).success,
       false
     );
   });
@@ -518,6 +541,7 @@ describe("KiranaPro RBAC & Account Security", () => {
     assert.equal(canAccessRoute(customer.role, "/shop"), true);
     assert.equal(canAccessRoute(customer.role, "/forgot-password"), true);
     assert.equal(canAccessRoute(customer.role, "/reset-password"), true);
+    assert.equal(canAccessRoute(customer.role, "/initial-admin-setup"), true);
     assert.equal(canAccessRoute(customer.role, "/pos"), false);
 
     // Pending delivery person cannot sign in until approved

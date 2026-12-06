@@ -59,6 +59,18 @@ export const registerSchema = z.object({
   role: z.literal("customer").default("customer"),
 });
 
+export const adminBootstrapSchema = z.object({
+  name: z.string().min(2).max(80),
+  email: z.string().email(),
+  phone: z.string().regex(/^[6-9]\d{9}$/, "Enter valid 10-digit Indian mobile number"),
+  password: z.string().min(6).max(128),
+  businessName: z.string().min(2).max(120),
+  businessAddress: z.string().min(5).max(240),
+  businessCity: z.string().min(2).max(80),
+  businessState: z.string().min(2).max(80),
+  businessPincode: z.string().regex(/^\d{6}$/, "Enter a valid 6-digit PIN code"),
+});
+
 export const businessSettingsSchema = z.object({
   name: z.string().min(2).max(120),
   legalName: z.string().max(160).optional(),

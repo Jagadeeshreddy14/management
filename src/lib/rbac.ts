@@ -164,7 +164,8 @@ export function canAccessRoute(role: UserRole, pathname: string): boolean {
     pathname === "/login" ||
     pathname === "/register" ||
     pathname === "/forgot-password" ||
-    pathname === "/reset-password"
+    pathname === "/reset-password" ||
+    pathname === "/initial-admin-setup"
   ) return true;
   if (pathname === "/") return hasPermission(role, "dashboard:view");
   if (pathname.startsWith("/pos/returns")) return hasPermission(role, "pos:return");
