@@ -99,6 +99,40 @@ export function authenticateUser(
   return toSafeUser(user);
 }
 
+export function authenticateGoogleUser(
+  state: DatabaseState,
+  email: string
+): UserAccount {
+  const cleanEmail = email.trim().toLowerCase();
+  const user = state.users.find(
+    (candidate) => candidate.email.trim().toLowerCase() === cleanEmail
+  );
+  if (!user) {
+    throw new HttpError(
+      401,
+      "No KiranaPro account is linked to this Google email. Register first."
+    );
+  }
+  if (user.status === "pending_approval") {
+    throw new HttpError(403, "Your account is awaiting shop owner approval");
+  }
+  if (user.status === "disabled") {
+    throw new HttpError(403, "This account has been disabled by the owner");
+  }
+
+  user.lastLoginAt = new Date().toISOString();
+  appendAudit(state, {
+    businessId: user.businessId,
+    storeId: user.defaultStoreId,
+    user,
+    action: "USER_LOGIN",
+    entity: "user",
+    entityId: user.id,
+    details: `${user.name} (${user.role}) logged in with Google`,
+  });
+  return user;
+}
+
 export function registerUserAccount(
   state: DatabaseState,
   input: {

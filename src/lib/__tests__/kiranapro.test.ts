@@ -9,6 +9,7 @@ import {
   issuePasswordResetToken,
 } from "@/lib/server/password-reset";
 import {
+  authenticateGoogleUser,
   authenticateUser,
   calculateOnlineOrderQuoteInState,
   createOnlineDeliveryOrderInState,
@@ -527,6 +528,44 @@ describe("KiranaPro RBAC & Account Security", () => {
     ]) {
       assert.equal(canAccessRoute(owner.role, route), true, `Admin should access ${route}`);
     }
+  });
+
+  describe("Google account sign-in", () => {
+    it("matches verified Google emails to existing accounts and preserves their role", () => {
+      const state = createSeedDatabaseState();
+      const owner = state.users.find((user) => user.id === "usr_owner_1")!;
+      const authenticated = authenticateGoogleUser(
+        state,
+        ` ${owner.email.toUpperCase()} `
+      );
+
+      assert.equal(authenticated.id, owner.id);
+      assert.equal(authenticated.role, "shop_owner");
+      assert.ok(authenticated.lastLoginAt);
+      assert.equal(state.auditLogs[0]?.action, "USER_LOGIN");
+      assert.match(state.auditLogs[0]?.details ?? "", /logged in with Google/);
+    });
+
+    it("rejects unlinked, pending, and disabled accounts", () => {
+      const state = createSeedDatabaseState();
+      assert.throws(
+        () => authenticateGoogleUser(state, "unlinked@example.test"),
+        /No KiranaPro account is linked/
+      );
+
+      const pending = state.users.find((user) => user.status === "pending_approval")!;
+      assert.throws(
+        () => authenticateGoogleUser(state, pending.email),
+        /awaiting shop owner approval/
+      );
+
+      const disabled = state.users.find((user) => user.id === "usr_owner_1")!;
+      disabled.status = "disabled";
+      assert.throws(
+        () => authenticateGoogleUser(state, disabled.email),
+        /account has been disabled/
+      );
+    });
   });
 
   it("blocks pending/disabled accounts from login and prevents staff from accessing owner settings", () => {

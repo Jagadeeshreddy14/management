@@ -1,33 +1,76 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import {
+  GoogleAuthProvider,
+  signInWithPopup,
+} from "firebase/auth";
 import { Store, ArrowRight, KeyRound } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
+import { getFirebaseClient } from "@/lib/firebase/client";
 import { getDefaultRouteForRole } from "@/lib/rbac";
 
-const DEMO_ACCOUNTS: Array<{
-  id: string;
-  label: string;
-  name: string;
-  badge: string;
-}> = [
-  { id: "usr_owner_1", label: "Admin", name: "Rajesh Sharma", badge: "All management portals" },
-  { id: "usr_customer_1", label: "Customer", name: "Ramesh Kulkarni", badge: "Online shop" },
-];
+function getGoogleSignInErrorMessage(error: unknown): string {
+  const code =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string"
+      ? error.code
+      : "";
+
+  switch (code) {
+    case "auth/unauthorized-domain":
+      return "This domain is not authorized for Google sign-in. Contact the administrator.";
+    case "auth/operation-not-allowed":
+      return "Google sign-in is not enabled for this app. Contact the administrator.";
+    case "auth/network-request-failed":
+      return "Could not reach Google sign-in. Check your connection and try again.";
+    case "auth/popup-blocked":
+      return "Allow pop-ups for this site, then try Google sign-in again.";
+    case "auth/account-exists-with-different-credential":
+      return "This email already uses another sign-in method. Sign in with that method first.";
+    case "auth/redirect-cancelled-by-user":
+    case "auth/popup-closed-by-user":
+      return "Google sign-in was cancelled.";
+    default:
+      return "Google sign-in could not be completed. Please try again.";
+  }
+}
 
 export default function LoginPage() {
   const router = useRouter();
   const refreshSession = useAppStore((s) => s.refreshSession);
-  const demoAppUrl = process.env.NEXT_PUBLIC_DEMO_APP_URL;
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
+
+  const completeGoogleSignIn = useCallback(async (idToken: string) => {
+    try {
+      const res = await fetch("/api/auth/google", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Google sign-in failed");
+        return;
+      }
+      await refreshSession();
+      router.replace(getDefaultRouteForRole(data.user.role));
+    } catch {
+      setError("Network error while completing Google sign-in.");
+    }
+  }, [refreshSession, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting || googleSubmitting) return;
     setError("");
     setSubmitting(true);
     try {
@@ -53,50 +96,34 @@ export default function LoginPage() {
     }
   };
 
-  const handleDemoLogin = useCallback(async (demoUserId: string) => {
+  const handleGoogleSignIn = async () => {
     setError("");
-    setSubmitting(true);
+    if (submitting || googleSubmitting) return;
+
+    let firebaseClient: ReturnType<typeof getFirebaseClient>;
     try {
-      if (demoAppUrl && process.env.NODE_ENV === "production") {
-        let destination: URL;
-        try {
-          destination = new URL("/login", demoAppUrl);
-        } catch {
-          setError("The demo app URL is invalid. Please contact the administrator.");
-          return;
-        }
-        if (destination.origin === window.location.origin) {
-          setError("The demo workspace must use a separate deployment.");
-          return;
-        }
-        destination.searchParams.set("demoUserId", demoUserId);
-        window.location.assign(destination.toString());
-        return;
-      }
-
-      const res = await fetch("/api/auth/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ demoUserId }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Demo login failed");
-        return;
-      }
-      await refreshSession();
-      router.replace(getDefaultRouteForRole(data.user.role));
+      firebaseClient = getFirebaseClient();
     } catch {
-      setError("Network error while starting the demo workspace");
-    } finally {
-      setSubmitting(false);
+      setError("Google sign-in could not be initialized. Check the Firebase configuration.");
+      return;
     }
-  }, [demoAppUrl, refreshSession, router]);
+    if (!firebaseClient) {
+      setError("Google sign-in is not configured for this app.");
+      return;
+    }
 
-  useEffect(() => {
-    const demoUserId = new URLSearchParams(window.location.search).get("demoUserId");
-    if (demoUserId) void handleDemoLogin(demoUserId);
-  }, [handleDemoLogin]);
+    setGoogleSubmitting(true);
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    try {
+      const result = await signInWithPopup(firebaseClient.auth, provider);
+      await completeGoogleSignIn(await result.user.getIdToken());
+    } catch (signInError) {
+      setError(getGoogleSignInErrorMessage(signInError));
+    } finally {
+      setGoogleSubmitting(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 lg:grid lg:grid-cols-[minmax(0,1.08fr)_minmax(440px,0.92fr)]">
@@ -170,7 +197,10 @@ export default function LoginPage() {
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
             <form onSubmit={handleSubmit} className="space-y-5">
               {error && (
-                <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+                >
                   {error}
                 </div>
               )}
@@ -213,36 +243,34 @@ export default function LoginPage() {
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || googleSubmitting}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-800 px-4 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-teal-900 disabled:opacity-60"
               >
                 <KeyRound className="h-4 w-4" />
                 {submitting ? "Signing In…" : "Sign In"}
               </button>
             </form>
-            {(process.env.NODE_ENV !== "production" || demoAppUrl) && (
-              <div className="mt-6 border-t border-slate-100 pt-4">
-                <div className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  Demo logins · Password: Kirana@123
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {DEMO_ACCOUNTS.map((account) => (
-                    <button
-                      key={account.id}
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => handleDemoLogin(account.id)}
-                      className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-left transition hover:border-teal-500 hover:bg-teal-50/40 disabled:opacity-50"
-                    >
-                      <span className="block text-xs font-bold text-slate-800">{account.label}</span>
-                      <span className="block truncate text-[11px] text-slate-500">
-                        {account.name} · {account.badge}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+
+            <div className="my-5 flex items-center gap-3 text-[11px] font-semibold text-slate-400">
+              <span className="h-px flex-1 bg-slate-200" />
+              or continue with
+              <span className="h-px flex-1 bg-slate-200" />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={submitting || googleSubmitting}
+              className="flex w-full items-center justify-center gap-3 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <span
+                aria-hidden="true"
+                className="flex h-5 w-5 items-center justify-center rounded-full border border-slate-200 bg-white font-bold text-blue-600"
+              >
+                G
+              </span>
+              {googleSubmitting ? "Connecting to Google…" : "Continue with Google"}
+            </button>
           </div>
 
           <p className="mt-6 text-center text-xs text-slate-600">
