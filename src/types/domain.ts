@@ -519,6 +519,9 @@ export interface DeliveryOrder {
   deliveryPersonName?: string;
   deliveryPersonPhone?: string;
   vehicleNumber?: string;
+  pickupProofImages?: string[];
+  pickupProofUploadedAt?: string;
+  pickupProofCount?: number;
   deliveryEarningPaise: number;
   failureReason?: string;
   statusHistory: DeliveryStatusHistoryEntry[];

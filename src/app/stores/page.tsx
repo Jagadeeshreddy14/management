@@ -797,7 +797,7 @@ export default function StoresManagementPage() {
           initialLon={mapPickerTarget === "create" ? createLon : editLon}
           initialAddress={mapPickerTarget === "create" ? createAddress : editAddress}
           branchName="Pavan Traders Store Location"
-          restrictDeliveryToZipcodes={false}
+          showDeliveryCoverage={false}
           onConfirm={(sel) => {
             if (mapPickerTarget === "create") {
               setCreateLat(sel.latitude);

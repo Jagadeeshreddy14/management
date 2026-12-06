@@ -14,11 +14,12 @@ import {
 import { deliveryOrderToInvoiceSale } from "@/lib/invoice";
 import { sendInvoiceEmail } from "@/lib/server/email";
 import type { SaleRecord } from "@/types/domain";
+import { optionalPostalCodeSchema } from "@/lib/validation/schemas";
 
 const placeOrderSchema = z.object({
   storeId: z.string().min(1),
   deliveryAddress: z.string().min(5).max(240),
-  deliveryZipcode: z.string().regex(/^\d{5,6}$/, "Valid 5 or 6 digit zipcode required"),
+  deliveryZipcode: optionalPostalCodeSchema,
   customerLocation: z
     .object({
       latitude: z.number().min(-90).max(90),
@@ -56,7 +57,16 @@ export async function GET() {
       .filter((o) => o.businessId === user.businessId)
       .filter((o) =>
         user.role === "customer" ? o.customerId === user.id : true
-      );
+      )
+      .map((o) => {
+        const { pickupProofImages, ...order } = o;
+        return {
+          ...order,
+          deliveryOtp:
+            o.paymentMethod === "prepaid_online" ? o.deliveryOtp : "",
+          pickupProofCount: pickupProofImages?.length ?? 0,
+        };
+      });
 
     const stores = state.stores.filter((s) => s.businessId === user.businessId);
     const business = state.businesses.find((b) => b.id === user.businessId);
@@ -98,7 +108,13 @@ export async function POST(req: NextRequest) {
         ? deliveryOrderToInvoiceSale(order, business, state.products, branch)
         : undefined;
       return {
-        order,
+        order: {
+          ...order,
+          deliveryOtp:
+            order.paymentMethod === "prepaid_online" ? order.deliveryOtp : "",
+          pickupProofImages: undefined,
+          pickupProofCount: order.pickupProofImages?.length ?? 0,
+        },
         business,
         branch,
         saleInvoice,

@@ -267,6 +267,7 @@ describe("Paid customer subscription plans", () => {
           frequency: "weekly",
           deliveryAddress: "14, 7th Cross, Indiranagar",
           deliveryZipcode: "560038",
+          customerLocation: { latitude: 12.9784, longitude: 77.6408 },
           onlinePayment: {
             provider: "phonepe",
             paymentOrderId: "PP-invalid",
@@ -295,6 +296,7 @@ describe("Paid customer subscription plans", () => {
       frequency: "weekly",
       deliveryAddress: "14, 7th Cross, Indiranagar",
       deliveryZipcode: "560038",
+      customerLocation: { latitude: 12.9784, longitude: 77.6408 },
       onlinePayment: {
         provider: "phonepe",
         paymentOrderId,
@@ -309,8 +311,8 @@ describe("Paid customer subscription plans", () => {
   });
 });
 
-describe("Indiranagar delivery PIN coverage", () => {
-  it("accepts Bengaluru PIN 560060 for the Indiranagar branch", () => {
+describe("Store-radius delivery coverage", () => {
+  it("accepts a mapped location within the store radius without a postal code", () => {
     const state = createSeedDatabaseState();
     const customer = toSafeUser(state.users.find((user) => user.role === "customer")!);
     const branch = state.stores.find((store) => store.id === "store_indiranagar")!;
@@ -318,13 +320,17 @@ describe("Indiranagar delivery PIN coverage", () => {
     const order = createOnlineDeliveryOrderInState(state, customer, {
       storeId: branch.id,
       deliveryAddress: "Kengeri, Bengaluru",
-      deliveryZipcode: "560060",
+      deliveryZipcode: "",
+      customerLocation: {
+        latitude: branch.latitude! + 0.01,
+        longitude: branch.longitude!,
+      },
       invoiceEmail: "invoice@example.test",
       paymentMethod: "cod",
       items: [{ productId: "prod_tata_tea", quantity: 1 }],
     });
 
-    assert.equal(order.deliveryZipcode, "560060");
+    assert.equal(order.deliveryZipcode, "");
     assert.equal(order.invoiceEmail, "invoice@example.test");
   });
 });
@@ -661,17 +667,32 @@ describe("KiranaPro RBAC & Account Security", () => {
       /outside its 20 km delivery radius/
     );
 
-    // Unserviceable zipcode rejected when restrictDeliveryToZipcodes is active
+    // A listed postal code cannot bypass the store radius or missing coordinates.
     assert.throws(
       () =>
         createOnlineDeliveryOrderInState(state, customer, {
           storeId: "store_indiranagar",
-          deliveryAddress: "99, Outer Ring Road",
-          deliveryZipcode: "560099",
+          deliveryAddress: "Out of range address",
+          deliveryZipcode: "560038",
+          customerLocation: {
+            latitude: store.latitude + 0.3,
+            longitude: store.longitude,
+          },
           paymentMethod: "cod",
           items: [{ productId: "prod_tata_tea", quantity: 1 }],
         }),
-      /Delivery is not available in zipcode 560099/
+      /outside its 20 km delivery radius/
+    );
+    assert.throws(
+      () =>
+        createOnlineDeliveryOrderInState(state, customer, {
+          storeId: "store_indiranagar",
+          deliveryAddress: "Address without map location",
+          deliveryZipcode: "560038",
+          paymentMethod: "cod",
+          items: [{ productId: "prod_tata_tea", quantity: 1 }],
+        }),
+      /Detect your location or set it on the map/
     );
 
     // Non-owner staff cannot add delivery zipcodes
@@ -710,6 +731,17 @@ describe("KiranaPro RBAC & Account Security", () => {
     assert.equal(order.deliveryOtp.length, 4);
     assert.equal(order.deliveryZipcode, "560099");
 
+    const manager = toSafeUser(state.users.find((u) => u.id === "usr_manager_1")!);
+    assert.throws(
+      () =>
+        updateDeliveryOrderInState(state, manager, {
+          orderId: order.id,
+          action: "assign",
+          deliveryPersonId: rider.id,
+        }),
+      /Only Admin can assign delivery personnel/
+    );
+
     const assigned = updateDeliveryOrderInState(state, owner, {
       orderId: order.id,
       action: "assign",
@@ -718,6 +750,25 @@ describe("KiranaPro RBAC & Account Security", () => {
     assert.equal(assigned.status, "assigned");
 
     updateDeliveryOrderInState(state, rider, { orderId: order.id, action: "accept" });
+    assert.throws(
+      () =>
+        updateDeliveryOrderInState(state, rider, {
+          orderId: order.id,
+          action: "advance",
+          nextStatus: "out_for_delivery",
+        }),
+      /Upload pickup photos before starting delivery/
+    );
+    updateDeliveryOrderInState(state, rider, {
+      orderId: order.id,
+      action: "pickup_proof",
+      pickupProofImages: ["delivery-proofs/test/order-cod.jpg"],
+    });
+    updateDeliveryOrderInState(state, rider, {
+      orderId: order.id,
+      action: "advance",
+      nextStatus: "out_for_delivery",
+    });
     const tracked = updateDeliveryLiveLocationInState(state, rider, {
       orderId: order.id,
       latitude: 12.975,
@@ -726,24 +777,13 @@ describe("KiranaPro RBAC & Account Security", () => {
     });
     assert.equal(tracked.liveLocation?.latitude, 12.975);
 
-    assert.throws(
-      () =>
-        updateDeliveryOrderInState(state, rider, {
-          orderId: order.id,
-          action: "deliver",
-          otp: "0000",
-        }),
-      /Invalid 4-digit customer delivery OTP/
-    );
-
     const delivered = updateDeliveryOrderInState(state, rider, {
       orderId: order.id,
       action: "deliver",
-      otp: order.deliveryOtp,
       collectedMethod: "cash",
     });
     assert.equal(delivered.status, "delivered");
-    assert.equal(delivered.otpVerified, true);
+    assert.equal(delivered.otpVerified, false);
     assert.equal(delivered.paymentCollected, true);
 
     // Live GPS tracking stops once delivered
@@ -762,6 +802,7 @@ describe("KiranaPro RBAC & Account Security", () => {
       storeId: "store_indiranagar",
       deliveryAddress: "14, 7th Cross, Indiranagar",
       deliveryZipcode: "560038",
+      customerLocation: { latitude: 12.9784, longitude: 77.6408 },
       couponCode: "FRESH10",
       paymentMethod: "cod",
       items: [{ productId: "prod_aashirvaad_5kg", quantity: 1 }], // ₹265 -> 10% = ₹26.50 off -> ₹238.50 + ₹20 delivery
@@ -802,6 +843,7 @@ describe("KiranaPro RBAC & Account Security", () => {
       frequency: "daily",
       deliveryAddress: "14, 7th Cross, Indiranagar",
       deliveryZipcode: "560038",
+      customerLocation: { latitude: 12.9784, longitude: 77.6408 },
       onlinePayment: {
         provider: "phonepe",
         paymentOrderId: subscriptionOrderId,
@@ -900,6 +942,7 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
           storeId: "store_indiranagar",
           deliveryAddress: "14, 7th Cross, Indiranagar",
           deliveryZipcode: "560038",
+          customerLocation: { latitude: 12.9784, longitude: 77.6408 },
           paymentMethod: "cod",
           items: [{ productId: "prod_aashirvaad_5kg", quantity: 1 }],
         }),
@@ -916,6 +959,7 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
           storeId: "store_indiranagar",
           deliveryAddress: "14, 7th Cross, Indiranagar",
           deliveryZipcode: "560038",
+          customerLocation: { latitude: 12.9784, longitude: 77.6408 },
           paymentMethod: "cod",
           items: [{ productId: "prod_tomatoes", quantity: 1 }],
         }),
@@ -952,6 +996,7 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
       storeId: branch.id,
       deliveryAddress: "14, 7th Cross, Indiranagar",
       deliveryZipcode: "560038",
+      customerLocation: { latitude: 12.9784, longitude: 77.6408 },
       couponCode: "PAVAN50",
       paymentMethod: "upi_on_delivery",
       items: [
@@ -1035,6 +1080,7 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
       storeId: branch.id,
       deliveryAddress: "14, 7th Cross, Indiranagar",
       deliveryZipcode: "560038",
+      customerLocation: { latitude: 12.9784, longitude: 77.6408 },
       paymentMethod: "cod",
       items: [{ productId: "prod_aashirvaad_5kg", quantity: 1 }],
     });
@@ -1155,6 +1201,7 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
       storeId: branch.id,
       deliveryAddress: "14, 7th Cross, Indiranagar",
       deliveryZipcode: "560038",
+      customerLocation: { latitude: 12.9784, longitude: 77.6408 },
       paymentMethod: "cod",
       items: [{ productId: "prod_aashirvaad_5kg", quantity: 1 }],
     });
@@ -1306,6 +1353,7 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
           storeId: branch.id,
           deliveryAddress: "14, 7th Cross, Indiranagar",
           deliveryZipcode: "560038",
+          customerLocation: { latitude: 12.9784, longitude: 77.6408 },
           paymentMethod: "prepaid_online",
           items: [{ productId: "prod_aashirvaad_5kg", quantity: 1 }],
         }),
@@ -1325,6 +1373,7 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
       storeId: branch.id,
       deliveryAddress: "14, 7th Cross, Indiranagar",
       deliveryZipcode: "560038",
+      customerLocation: { latitude: 12.9784, longitude: 77.6408 },
       paymentMethod: "prepaid_online",
       onlinePayment: {
         provider: "upi_qr",
@@ -1345,11 +1394,29 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
       action: "assign",
       deliveryPersonId: rider.id,
     });
+    updateDeliveryOrderInState(state, rider, {
+      orderId: paidOrder.id,
+      action: "accept",
+    });
+    updateDeliveryOrderInState(state, rider, {
+      orderId: paidOrder.id,
+      action: "pickup_proof",
+      pickupProofImages: ["delivery-proofs/test/order-prepaid.jpg"],
+    });
     const outOrder = updateDeliveryOrderInState(state, rider, {
       orderId: paidOrder.id,
       action: "advance",
       nextStatus: "out_for_delivery",
     });
+    assert.throws(
+      () =>
+        updateDeliveryOrderInState(state, rider, {
+          orderId: paidOrder.id,
+          action: "deliver",
+          otp: "0000",
+        }),
+      /Invalid 4-digit customer delivery OTP/
+    );
     const waUrl = buildCustomerWhatsAppAlertUrl(outOrder, business.name, branch.name);
     assert.ok(waUrl.includes(encodeURIComponent(paidOrder.deliveryOtp)));
 

@@ -22,16 +22,22 @@ export function describeOrderMilestone(order: DeliveryOrder): {
           order.deliveryPersonName || "Our delivery partner"
         }${order.deliveryPersonPhone ? ` (${order.deliveryPersonPhone})` : ""}${
           order.vehicleNumber ? ` · ${order.vehicleNumber}` : ""
-        } has been assigned to deliver your order. Delivery OTP: ${order.deliveryOtp}.`,
+        } has been assigned to deliver your order.${
+          order.paymentMethod === "prepaid_online"
+            ? ` Delivery OTP: ${order.deliveryOtp}.`
+            : ""
+        }`,
       };
     case "out_for_delivery":
       return {
         title: `Out for delivery: ${order.orderNumber}`,
         body: `${
           order.deliveryPersonName || "Our rider"
-        } is on the way to ${order.deliveryAddress}. Share 4-digit OTP ${
-          order.deliveryOtp
-        } at doorstep.`,
+        } is on the way to ${order.deliveryAddress}.${
+          order.paymentMethod === "prepaid_online"
+            ? ` Share 4-digit OTP ${order.deliveryOtp} at doorstep.`
+            : ""
+        }`,
       };
     case "delivered":
       return {
@@ -54,7 +60,11 @@ export function describeOrderMilestone(order: DeliveryOrder): {
     default:
       return {
         title: `Order ${order.orderNumber} confirmed`,
-        body: `Total: ${formatINR(order.grandTotalPaise)}. Delivery OTP: ${order.deliveryOtp}.`,
+        body: `Total: ${formatINR(order.grandTotalPaise)}.${
+          order.paymentMethod === "prepaid_online"
+            ? ` Delivery OTP: ${order.deliveryOtp}.`
+            : ""
+        }`,
       };
   }
 }
@@ -73,6 +83,7 @@ export function buildCustomerWhatsAppAlertUrl(
       order.paymentCollected ? "PAID" : order.paymentMethod.replace(/_/g, " ").toUpperCase()
     }`,
     order.status !== "delivered" && order.status !== "cancelled"
+      && order.paymentMethod === "prepaid_online"
       ? `Delivery OTP: *${order.deliveryOtp}*`
       : "",
   ]

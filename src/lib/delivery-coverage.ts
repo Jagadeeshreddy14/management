@@ -3,11 +3,6 @@ export interface DeliveryCoordinates {
   longitude: number;
 }
 
-interface DeliveryCoverageZipcode {
-  code: string;
-  isActive: boolean;
-}
-
 export function getDistanceKm(
   origin: DeliveryCoordinates | null | undefined,
   destination: DeliveryCoordinates | null | undefined
@@ -42,28 +37,19 @@ export function getDistanceKm(
   );
 }
 
+export function getDeliveryRadiusKm(radiusKm?: number | null): number {
+  return typeof radiusKm === "number" &&
+    Number.isFinite(radiusKm) &&
+    radiusKm >= 0
+    ? radiusKm
+    : 20;
+}
+
 export function isDeliveryLocationServiceable(options: {
-  zipcode: string;
-  restrictDeliveryToZipcodes: boolean;
-  serviceableZipcodes: readonly DeliveryCoverageZipcode[];
   storeLocation?: DeliveryCoordinates | null;
   customerLocation?: DeliveryCoordinates | null;
   radiusKm?: number | null;
 }): boolean {
-  const matchedZipcode = options.serviceableZipcodes.some(
-    (zipcode) => zipcode.isActive && zipcode.code === options.zipcode.trim()
-  );
-  const zipServiceable = !options.restrictDeliveryToZipcodes || matchedZipcode;
   const distanceKm = getDistanceKm(options.storeLocation, options.customerLocation);
-
-  if (distanceKm === null) return zipServiceable;
-
-  const radiusKm =
-    typeof options.radiusKm === "number" && Number.isFinite(options.radiusKm)
-      ? Math.max(0, options.radiusKm)
-      : 20;
-  return (
-    distanceKm <= radiusKm ||
-    (options.restrictDeliveryToZipcodes && matchedZipcode)
-  );
+  return distanceKm !== null && distanceKm <= getDeliveryRadiusKm(options.radiusKm);
 }

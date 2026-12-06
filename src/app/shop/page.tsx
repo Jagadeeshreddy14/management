@@ -39,12 +39,14 @@ import {
   FileText,
   Mail,
   Bike,
+  Download,
+  PhoneCall,
 } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
 import { formatINR } from "@/lib/money";
 import {
+  getDeliveryRadiusKm,
   getDistanceKm,
-  isDeliveryLocationServiceable,
 } from "@/lib/delivery-coverage";
 import type {
   Business,
@@ -83,6 +85,11 @@ interface PaymentHistoryItem {
   createdAt: string;
 }
 
+type CustomerInstallPromptEvent = Event & {
+  prompt?: () => Promise<void>;
+  userChoice?: Promise<{ outcome: "accepted" | "dismissed" }>;
+};
+
 export default function CustomerShopPage() {
   const router = useRouter();
   const { user, activeStoreId, setActiveStoreId, logout } = useAppStore();
@@ -96,6 +103,9 @@ export default function CustomerShopPage() {
   const [branches, setBranches] = useState<StoreBranch[]>([]);
   const [orderStores, setOrderStores] = useState<StoreBranch[]>([]);
   const [business, setBusiness] = useState<Business | null>(null);
+  const [installPrompt, setInstallPrompt] = useState<CustomerInstallPromptEvent | null>(null);
+  const [installHelpOpen, setInstallHelpOpen] = useState(false);
+  const [appInstalled, setAppInstalled] = useState(false);
   const [orders, setOrders] = useState<DeliveryOrder[]>([]);
   const [invoicesByOrderId, setInvoicesByOrderId] = useState<Record<string, SaleRecord>>({});
   const [activeInvoiceSale, setActiveInvoiceSale] = useState<SaleRecord | null>(null);
@@ -160,6 +170,8 @@ export default function CustomerShopPage() {
   const previousCartCountRef = useRef(0);
   const cartBumpTimerRef = useRef<number | null>(null);
   const cartFeedbackTimerRef = useRef<number | null>(null);
+  const autoLocationRequestRef = useRef(false);
+  const deliveryAddressInitializedRef = useRef(false);
 
   const loadAll = async () => {
     setLoading(true);
@@ -197,15 +209,21 @@ export default function CustomerShopPage() {
         setWishlistIds(a.wishlistProductIds ?? []);
         setSubscriptions(a.subscriptions ?? []);
         setPaymentHistory(a.paymentHistory ?? []);
-        if (a.savedAddresses?.[0]) {
+        if (!deliveryAddressInitializedRef.current && a.savedAddresses?.[0]) {
+          deliveryAddressInitializedRef.current = true;
           setDeliveryAddress(a.savedAddresses[0].address);
           setDeliveryZipcode(a.savedAddresses[0].zipcode);
-          if (a.savedAddresses[0].latitude && a.savedAddresses[0].longitude) {
+          if (
+            a.savedAddresses[0].latitude !== undefined &&
+            a.savedAddresses[0].longitude !== undefined
+          ) {
             setCustomerLocation({
               latitude: a.savedAddresses[0].latitude,
               longitude: a.savedAddresses[0].longitude,
             });
           }
+        } else if (!deliveryAddressInitializedRef.current) {
+          deliveryAddressInitializedRef.current = true;
         }
       }
     } finally {
@@ -224,6 +242,37 @@ export default function CustomerShopPage() {
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeStoreId]);
+
+  useEffect(() => {
+    const handleInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as CustomerInstallPromptEvent);
+    };
+    const handleInstalled = () => {
+      setAppInstalled(true);
+      setInstallPrompt(null);
+    };
+    setAppInstalled(window.matchMedia("(display-mode: standalone)").matches);
+    window.addEventListener("beforeinstallprompt", handleInstallPrompt);
+    window.addEventListener("appinstalled", handleInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handleInstallPrompt);
+      window.removeEventListener("appinstalled", handleInstalled);
+    };
+  }, []);
+
+  const handleInstallCustomerApp = async () => {
+    if (!installPrompt?.prompt) {
+      setInstallHelpOpen(true);
+      return;
+    }
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice?.outcome === "accepted") {
+      setInstallPrompt(null);
+      setAppInstalled(true);
+    }
+  };
 
   useEffect(
     () => () => {
@@ -274,35 +323,6 @@ export default function CustomerShopPage() {
     [branches, activeStoreId]
   );
 
-  const activeZipcodes = useMemo(
-    () => (currentBranch?.serviceableZipcodes ?? []).filter((z) => z.isActive),
-    [currentBranch]
-  );
-
-  const matchedZipcode = useMemo(
-    () => activeZipcodes.find((z) => z.code === deliveryZipcode.trim()),
-    [activeZipcodes, deliveryZipcode]
-  );
-
-  const isZipServiceable = useMemo(() => {
-    if (!currentBranch) return true;
-    return isDeliveryLocationServiceable({
-      zipcode: deliveryZipcode,
-      restrictDeliveryToZipcodes: currentBranch.restrictDeliveryToZipcodes,
-      serviceableZipcodes: currentBranch.serviceableZipcodes ?? [],
-      storeLocation:
-        currentBranch.latitude !== undefined &&
-        currentBranch.longitude !== undefined
-          ? {
-              latitude: currentBranch.latitude,
-              longitude: currentBranch.longitude,
-            }
-          : undefined,
-      customerLocation,
-      radiusKm: currentBranch.deliverySettings?.radiusKm,
-    });
-  }, [currentBranch, deliveryZipcode, customerLocation]);
-
   const customerDistanceKm = useMemo(
     () =>
       currentBranch
@@ -320,6 +340,12 @@ export default function CustomerShopPage() {
     [currentBranch, customerLocation]
   );
 
+  const deliveryRadiusKm = getDeliveryRadiusKm(
+    currentBranch?.deliverySettings?.radiusKm
+  );
+  const isLocationServiceable =
+    customerDistanceKm !== null && customerDistanceKm <= deliveryRadiusKm;
+
   const handleDetectLiveLocation = () => {
     if (!("geolocation" in navigator)) {
       setLocationHint("Geolocation is not supported by your browser.");
@@ -332,8 +358,35 @@ export default function CustomerShopPage() {
       async (pos) => {
         const lat = pos.coords.latitude;
         const lon = pos.coords.longitude;
-        setCustomerLocation({ latitude: lat, longitude: lon });
-        let fetchedZipcode = "";
+        const detectedLocation = { latitude: lat, longitude: lon };
+        setCustomerLocation(detectedLocation);
+        setDeliveryZipcode("");
+        const nearbyStores = branches
+          .flatMap((branch) => {
+            if (
+              !branch.isActive ||
+              !branch.acceptsOrders ||
+              !branch.onlineOrderingEnabled ||
+              branch.latitude === undefined ||
+              branch.longitude === undefined
+            ) {
+              return [];
+            }
+            const distanceKm = getDistanceKm(
+              { latitude: branch.latitude, longitude: branch.longitude },
+              detectedLocation
+            );
+            return distanceKm === null ? [] : [{ branch, distanceKm }];
+          })
+          .sort((left, right) => left.distanceKm - right.distanceKm);
+        const nearbyServiceableStore = nearbyStores.find(
+          ({ branch, distanceKm }) =>
+            distanceKm <=
+            getDeliveryRadiusKm(branch.deliverySettings?.radiusKm)
+        );
+        if (nearbyServiceableStore) {
+          setActiveStoreId(nearbyServiceableStore.branch.id);
+        }
 
         try {
           const res = await fetch(
@@ -343,29 +396,55 @@ export default function CustomerShopPage() {
             const data = await res.json();
             if (data.address) setDeliveryAddress(data.address);
             if (data.zipcode && /^\d{5,6}$/.test(data.zipcode)) {
-              fetchedZipcode = data.zipcode;
               setDeliveryZipcode(data.zipcode);
             }
           }
         } catch {
-        } finally {
           setLocationHint(
-            `GPS ±${Math.round(pos.coords.accuracy)} m · ${lat.toFixed(6)}, ${lon.toFixed(6)} · ${fetchedZipcode ? `PIN ${fetchedZipcode} fetched; verify it.` : `PIN ${deliveryZipcode} unchanged.`}`
+            "Location detected. Enter your delivery address or set it on the map."
           );
           setDetectingLocation(false);
+          return;
         }
+        setLocationHint(
+          nearbyServiceableStore
+            ? `Location detected. ${nearbyServiceableStore.branch.name} is ${nearbyServiceableStore.distanceKm.toFixed(1)} km away.`
+            : `Location detected, but no store is within its delivery radius. Choose a map location or check another store.`
+        );
+        setDetectingLocation(false);
       },
       (err) => {
         setDetectingLocation(false);
         setLocationHint(
           err.code === err.PERMISSION_DENIED
-            ? "Location permission denied. Pin on map or pick a saved address."
-            : "GPS unavailable. Pin on map or select a saved address."
+            ? "Location permission denied. Set your location on the map or choose a saved address."
+            : "GPS unavailable. Set your location on the map or choose a saved address."
         );
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 }
     );
   };
+
+  useEffect(() => {
+    if (
+      loading ||
+      !user ||
+      user.role !== "customer" ||
+      branches.length === 0 ||
+      autoLocationRequestRef.current
+    ) {
+      return;
+    }
+
+    autoLocationRequestRef.current = true;
+    if (customerLocation) {
+      setLocationHint("Using your saved delivery location.");
+      return;
+    }
+    handleDetectLiveLocation();
+    // Request location once after customer storefront data is ready.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, user?.id, user?.role, branches.length, customerLocation]);
 
   // Filtered products for Categories & Search views
   const filteredProducts = useMemo(() => {
@@ -491,9 +570,14 @@ export default function CustomerShopPage() {
   }, [appliedCoupon, subtotalPaise]);
 
   const netSubtotalPaise = Math.max(0, subtotalPaise - couponDiscountPaise);
-  const baseZipCharge = matchedZipcode?.deliveryChargePaise ?? 2500;
+  const baseDeliveryCharge =
+    currentBranch?.deliverySettings?.baseDeliveryFeePaise ?? 2500;
+  const freeDeliveryAbovePaise =
+    currentBranch?.deliverySettings?.freeDeliveryAbovePaise ?? 50000;
   const deliveryChargePaise =
-    netSubtotalPaise === 0 || netSubtotalPaise >= 50000 ? 0 : baseZipCharge;
+    netSubtotalPaise === 0 || netSubtotalPaise >= freeDeliveryAbovePaise
+      ? 0
+      : baseDeliveryCharge;
   const grandTotalPaise = netSubtotalPaise + deliveryChargePaise;
 
   const addOne = (p: StorefrontProduct) => {
@@ -581,7 +665,11 @@ export default function CustomerShopPage() {
         data.order.paymentTransactionId
           ? ` (Paid · Txn ${data.order.paymentTransactionId})`
           : ""
-      }! Share OTP ${data.order.deliveryOtp} with your delivery partner.`;
+      }${
+        data.order.paymentMethod === "prepaid_online"
+          ? `! Share OTP ${data.order.deliveryOtp} with your delivery partner.`
+          : "!"
+      }`;
       setMessage(
         data.emailNotification?.message
           ? `${baseMsg} ${data.emailNotification.message}`
@@ -705,8 +793,16 @@ export default function CustomerShopPage() {
 
   const startSubscriptionCheckout = async () => {
     if (!detailProduct) return;
-    if (!/^\d{5,6}$/.test(deliveryZipcode.trim()) || deliveryAddress.trim().length < 5) {
-      setErrorMsg("Enter a valid delivery address and PIN code before subscribing.");
+    if (deliveryAddress.trim().length < 5) {
+      setErrorMsg("Enter a valid delivery address before subscribing.");
+      return;
+    }
+    if (!isLocationServiceable) {
+      setErrorMsg(
+        customerDistanceKm === null
+          ? "Detect your location or set it on the map to check delivery coverage."
+          : `Your location is outside ${deliveryRadiusKm} km of ${currentBranch?.name ?? "the store"}.`
+      );
       return;
     }
 
@@ -1014,12 +1110,15 @@ export default function CustomerShopPage() {
                     onClick={() => {
                       setDeliveryAddress(addr.address);
                       setDeliveryZipcode(addr.zipcode);
-                      if (addr.latitude && addr.longitude) {
-                        setCustomerLocation({
-                          latitude: addr.latitude,
-                          longitude: addr.longitude,
-                        });
-                      }
+                      setCustomerLocation(
+                        addr.latitude !== undefined &&
+                          addr.longitude !== undefined
+                          ? {
+                              latitude: addr.latitude,
+                              longitude: addr.longitude,
+                            }
+                          : null
+                      );
                     }}
                     className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
                       deliveryAddress === addr.address
@@ -1027,7 +1126,7 @@ export default function CustomerShopPage() {
                         : "border-slate-200 bg-[#F4F7F4] text-[#202820]"
                     }`}
                   >
-                    {addr.label} ({addr.zipcode})
+                    {addr.label}
                   </button>
                 ))}
               </div>
@@ -1039,55 +1138,47 @@ export default function CustomerShopPage() {
               </div>
             )}
 
-            <div className="grid grid-cols-12 gap-2">
-              <input
-                required
-                maxLength={6}
-                value={deliveryZipcode}
-                onChange={(e) => setDeliveryZipcode(e.target.value)}
-                placeholder="PIN Code"
-                className="col-span-5 rounded-[10px] border border-slate-300 px-2.5 py-2 font-mono text-xs font-bold"
-              />
-              <input
-                value={deliveryInstructions}
-                onChange={(e) => setDeliveryInstructions(e.target.value)}
-                placeholder="Delivery note (optional)"
-                className="col-span-7 rounded-[10px] border border-slate-300 px-2.5 py-2 text-xs"
-              />
-            </div>
+            <input
+              value={deliveryInstructions}
+              onChange={(e) => setDeliveryInstructions(e.target.value)}
+              placeholder="Delivery note (optional)"
+              className="w-full rounded-[10px] border border-slate-300 px-2.5 py-2 text-xs"
+            />
 
-            {deliveryZipcode.trim().length >= 5 && (
-              <div
-                className={`flex items-center gap-1 text-[11px] font-semibold ${
-                  isZipServiceable ? "text-[#168447]" : "text-rose-700"
-                }`}
-              >
-                {isZipServiceable ? (
-                  <>
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    {customerDistanceKm !== null &&
-                    customerDistanceKm <= (currentBranch?.deliverySettings?.radiusKm ?? 20)
-                      ? `Within ${currentBranch?.deliverySettings?.radiusKm ?? 20} km of ${currentBranch?.name} (${customerDistanceKm.toFixed(1)} km)`
-                      : `Delivery available in ${deliveryZipcode}${
-                          matchedZipcode ? ` (${matchedZipcode.areaName})` : ""
-                        }`}
-                  </>
-                ) : (
-                  <>
-                    <AlertTriangle className="h-3.5 w-3.5" />
-                    Not available in {deliveryZipcode}. Choose a map location within{" "}
-                    {currentBranch?.deliverySettings?.radiusKm ?? 20} km or try:{" "}
-                    {activeZipcodes.map((z) => z.code).join(", ") || "None"}
-                  </>
-                )}
-              </div>
-            )}
+            <div
+              className={`flex items-center gap-1 text-[11px] font-semibold ${
+                isLocationServiceable ? "text-[#168447]" : "text-rose-700"
+              }`}
+              role="status"
+            >
+              {isLocationServiceable ? (
+                <>
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Delivery available within {deliveryRadiusKm} km of{" "}
+                  {currentBranch?.name} ({customerDistanceKm?.toFixed(1)} km away)
+                </>
+              ) : (
+                <>
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  {customerDistanceKm === null
+                    ? currentBranch?.latitude === undefined ||
+                      currentBranch.longitude === undefined
+                      ? "Store map location is not configured."
+                      : "Detect your location or set it on the map to check delivery."
+                    : `Outside ${deliveryRadiusKm} km of ${currentBranch?.name}. Choose another store or delivery location.`}
+                </>
+              )}
+            </div>
 
             <textarea
               required
               rows={2}
               value={deliveryAddress}
-              onChange={(e) => setDeliveryAddress(e.target.value)}
+              onChange={(e) => {
+                setDeliveryAddress(e.target.value);
+                setCustomerLocation(null);
+                setDeliveryZipcode("");
+              }}
               placeholder="Flat / House No., Street, Landmark"
               className="w-full rounded-[10px] border border-slate-300 px-2.5 py-2 text-xs"
             />
@@ -1166,11 +1257,15 @@ export default function CustomerShopPage() {
             <div className="space-y-2">
               <button
                 type="submit"
-                disabled={cartItems.length === 0 || submitting || !isZipServiceable}
+                disabled={
+                  cartItems.length === 0 || submitting || !isLocationServiceable
+                }
                 className="kp-action flex w-full items-center justify-center gap-2 rounded-[12px] bg-[#168447] py-3 text-sm font-bold text-white transition hover:bg-[#126b39] disabled:bg-slate-200 disabled:text-slate-500"
               >
-                {!isZipServiceable
-                  ? "PIN Code Not Serviceable"
+                {!isLocationServiceable
+                  ? customerDistanceKm === null
+                    ? "Set Delivery Location"
+                    : "Outside Delivery Radius"
                   : submitting
                   ? "Placing Order…"
                   : `Place Order · ${formatINR(grandTotalPaise)}`}
@@ -1198,7 +1293,9 @@ export default function CustomerShopPage() {
         subtitle:
           o.status === "delivered"
             ? "Delivered safely"
-            : `PIN ${o.deliveryZipcode} · OTP ${o.deliveryOtp}`,
+            : o.paymentMethod === "prepaid_online"
+            ? `Delivery OTP ${o.deliveryOtp}`
+            : "Delivery updates will appear here",
       }));
     items.push({
       id: "offer_pavan50",
@@ -1331,9 +1428,10 @@ export default function CustomerShopPage() {
               >
                 <MapPin className="h-4 w-4 shrink-0" />
                 <span className="max-w-[150px] truncate">
-                  {matchedZipcode
-                    ? `${matchedZipcode.areaName} (${deliveryZipcode})`
-                    : `PIN ${deliveryZipcode}`}
+                  {deliveryAddress ||
+                    (customerLocation
+                      ? "Delivery location selected"
+                      : "Choose delivery location")}
                 </span>
                 <ChevronDown className="h-3.5 w-3.5 shrink-0" />
               </button>
@@ -1392,9 +1490,10 @@ export default function CustomerShopPage() {
               >
                 <MapPin className="h-4 w-4" />
                 <span className="max-w-[150px] truncate">
-                  {matchedZipcode
-                    ? `${matchedZipcode.areaName} (${deliveryZipcode})`
-                    : `PIN ${deliveryZipcode}`}
+                  {deliveryAddress ||
+                    (customerLocation
+                      ? "Delivery location selected"
+                      : "Choose delivery location")}
                 </span>
                 <ChevronDown className="h-3.5 w-3.5" />
               </button>
@@ -1548,9 +1647,10 @@ export default function CustomerShopPage() {
             >
               <MapPin className="h-3.5 w-3.5 shrink-0 text-[#168447]" />
               <span className="truncate">
-                {matchedZipcode
-                  ? `${matchedZipcode.areaName} · ${deliveryZipcode}`
-                  : `PIN ${deliveryZipcode}`}
+                {deliveryAddress ||
+                  (customerLocation
+                    ? "Delivery location selected"
+                    : "Choose delivery location")}
               </span>
             </button>
             <button
@@ -1649,7 +1749,7 @@ export default function CustomerShopPage() {
                             onClick={() => setShowMapPicker(true)}
                             className="kp-action rounded-full border border-[#168447]/30 bg-white/70 px-4 py-2.5 text-xs font-bold text-[#14532d] hover:bg-white"
                           >
-                            PIN {deliveryZipcode} · Change
+                            {customerLocation ? "Change delivery location" : "Set delivery location"}
                           </button>
                           <button
                             type="button"
@@ -1995,7 +2095,9 @@ export default function CustomerShopPage() {
                           {ord.status.replace(/_/g, " ")}
                         </span>
                         <span className="rounded bg-[#F4F7F4] px-2 py-0.5 font-mono text-[10px] font-semibold">
-                          PIN {ord.deliveryZipcode}
+                          {ord.deliveryZipcode
+                            ? `Postal code ${ord.deliveryZipcode}`
+                            : "Delivery location"}
                         </span>
                       </div>
                       <div className="mt-0.5 text-xs text-[#202820]/65">
@@ -2203,9 +2305,11 @@ export default function CustomerShopPage() {
                           <MapPin className="mr-1 inline h-4 w-4 text-[#168447]" />
                           {addr.address}
                         </p>
-                        <p className="mt-0.5 font-mono text-xs text-slate-500">
-                          PIN: {addr.zipcode}
-                        </p>
+                        {addr.zipcode && (
+                          <p className="mt-0.5 font-mono text-xs text-slate-500">
+                            Postal code: {addr.zipcode}
+                          </p>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -2220,7 +2324,7 @@ export default function CustomerShopPage() {
                                 : null
                             );
                             setSection("home");
-                            setMessage(`Delivering to ${addr.label} (${addr.zipcode})`);
+                            setMessage(`Delivering to ${addr.label}.`);
                           }}
                           className="kp-action mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#168447] py-2 text-sm font-bold text-[#168447] hover:bg-[#eff9ed]"
                         >
@@ -2264,7 +2368,10 @@ export default function CustomerShopPage() {
                     </span>
                     Add New Address
                   </h2>
-                  <div className="grid grid-cols-1 items-end gap-3 lg:grid-cols-[180px_minmax(0,1fr)_190px_auto]">
+                  <p className="text-xs text-slate-600">
+                    Delivery coverage is checked by map distance from your store; postal code is optional.
+                  </p>
+                  <div className="grid grid-cols-1 items-end gap-3 lg:grid-cols-[180px_minmax(0,1fr)_auto]">
                     <label className="block text-xs font-semibold text-slate-700">
                       Address Type
                       <select
@@ -2304,22 +2411,6 @@ export default function CustomerShopPage() {
                           <span className="hidden sm:inline">Map</span>
                         </button>
                       </span>
-                    </label>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      PIN Code
-                      <input
-                        required
-                        inputMode="numeric"
-                        pattern="[0-9]{5,6}"
-                        maxLength={6}
-                        value={newAddrZip}
-                        onChange={(e) => {
-                          setNewAddrZip(e.target.value.replace(/\D/g, "").slice(0, 6));
-                          setNewAddrLocation(null);
-                        }}
-                        placeholder="Enter PIN Code"
-                        className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 font-mono text-sm font-normal text-[#202820] outline-none focus:border-[#168447]"
-                      />
                     </label>
                     <button
                       type="submit"
@@ -2480,21 +2571,21 @@ export default function CustomerShopPage() {
             {accountTab === "support" && (
               <div className="space-y-2 rounded-[14px] border border-slate-200 bg-white p-5 text-xs">
                 <h2 className="text-sm font-extrabold text-[#202820]">
-                  Pavan Traders Customer Support
+                  {business?.name || "Store"} Customer Support
                 </h2>
                 <p className="text-[#202820]/75">
                   Need help with an order, missing item, or subscription schedule? Reach our store desk directly.
                 </p>
                 <div className="flex flex-wrap gap-3 pt-2">
                   <a
-                    href={`tel:${currentBranch?.phone || "9845011223"}`}
+                    href={`tel:${currentBranch?.phone || business?.phone || ""}`}
                     className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#168447] px-4 py-2 font-bold text-white"
                   >
-                    Call Store ({currentBranch?.phone || "9845011223"})
+                    Call Store ({currentBranch?.phone || business?.phone || "Contact details unavailable"})
                   </a>
                   <div className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#F4F7F4] px-3 py-2 font-semibold">
                     <Clock className="h-3.5 w-3.5 text-[#168447]" />
-                    Delivery Hours: 6:30 AM – 10:30 PM Daily
+                    Delivery Hours: {currentBranch?.operatingHours || "Every day"}
                   </div>
                 </div>
               </div>
@@ -2502,6 +2593,116 @@ export default function CustomerShopPage() {
           </div>
         )}
       </main>
+
+      <footer className="mx-auto mt-8 w-full max-w-[1440px] px-3 pb-24 sm:px-5 lg:col-span-2 lg:pb-8">
+        <div className="overflow-hidden rounded-3xl bg-[#163d2b] text-white shadow-lg">
+          <div className="grid gap-8 px-6 py-8 sm:px-8 lg:grid-cols-[1.2fr_1fr_1fr] lg:px-10">
+            <div>
+              <div className="text-lg font-extrabold">
+                {business?.name || "KiranaPro"}
+              </div>
+              <p className="mt-2 max-w-sm text-sm leading-relaxed text-emerald-50/75">
+                Fresh essentials, careful delivery, and friendly local service.
+              </p>
+              <div className="mt-5 inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-emerald-50">
+                <ShieldCheck className="h-4 w-4" />
+                Secure customer account
+              </div>
+            </div>
+            <div className="space-y-3">
+              <h2 className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-200">
+                Store details
+              </h2>
+              <div className="flex items-start gap-2 text-sm text-white/85">
+                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+                <span>
+                  {currentBranch?.address || business?.address || "Address not available"}
+                  {business?.city ? `, ${business.city}` : ""}
+                  {business?.state ? `, ${business.state}` : ""}
+                  {business?.pincode ? ` ${business.pincode}` : ""}
+                </span>
+              </div>
+              {(currentBranch?.phone || business?.phone) && (
+                <a
+                  href={`tel:${currentBranch?.phone || business?.phone}`}
+                  className="flex items-center gap-2 text-sm text-white/85 transition hover:text-white"
+                >
+                  <PhoneCall className="h-4 w-4 text-emerald-300" />
+                  {currentBranch?.phone || business?.phone}
+                </a>
+              )}
+              {business?.email && (
+                <a
+                  href={`mailto:${business.email}`}
+                  className="flex items-center gap-2 break-all text-sm text-white/85 transition hover:text-white"
+                >
+                  <Mail className="h-4 w-4 shrink-0 text-emerald-300" />
+                  {business.email}
+                </a>
+              )}
+            </div>
+            <div>
+              <h2 className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-200">
+                Shop on the go
+              </h2>
+              <p className="mt-2 text-sm leading-relaxed text-white/75">
+                Install the customer app for a faster way to shop and track deliveries.
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleInstallCustomerApp()}
+                disabled={appInstalled}
+                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-[#163d2b] shadow-sm transition hover:bg-emerald-50 disabled:cursor-default disabled:bg-emerald-100"
+              >
+                <Download className="h-4 w-4" />
+                {appInstalled ? "App installed" : "Install customer app"}
+              </button>
+              <p className="mt-3 text-[11px] text-white/55">
+                © {new Date().getFullYear()} {business?.name || "KiranaPro"}. All rights reserved.
+              </p>
+            </div>
+          </div>
+        </div>
+      </footer>
+
+      {installHelpOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="install-customer-app-title"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 text-[#202820] shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="install-customer-app-title" className="text-base font-extrabold">
+                  Install the customer app
+                </h2>
+                <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                  Open your browser menu and choose <strong>Install app</strong> or{" "}
+                  <strong>Add to Home Screen</strong>. On iPhone or iPad, use the Share
+                  button, then choose <strong>Add to Home Screen</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInstallHelpOpen(false)}
+                aria-label="Close install instructions"
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setInstallHelpOpen(false)}
+              className="mt-5 w-full rounded-xl bg-[#168447] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#126b39]"
+            >
+              Got it
+            </button>
+          </div>
+        </div>
+      )}
 
       {cartFeedback && (
         <div
@@ -2696,15 +2897,13 @@ export default function CustomerShopPage() {
           initialAddress={deliveryAddress}
           initialZipcode={deliveryZipcode}
           branchName={currentBranch?.name || "Pavan Traders"}
-          restrictDeliveryToZipcodes={currentBranch?.restrictDeliveryToZipcodes ?? true}
-          serviceableZipcodes={currentBranch?.serviceableZipcodes ?? []}
           storeLatitude={currentBranch?.latitude}
           storeLongitude={currentBranch?.longitude}
           deliveryRadiusKm={currentBranch?.deliverySettings?.radiusKm}
           onConfirm={(sel) => {
             setCustomerLocation({ latitude: sel.latitude, longitude: sel.longitude });
             setDeliveryAddress(sel.address);
-            if (sel.zipcode) setDeliveryZipcode(sel.zipcode);
+            setDeliveryZipcode(sel.zipcode);
             setLocationHint(
               `Map location set (${sel.latitude.toFixed(4)}, ${sel.longitude.toFixed(4)})`
             );
@@ -2721,8 +2920,6 @@ export default function CustomerShopPage() {
           initialAddress={newAddrText}
           initialZipcode={newAddrZip}
           branchName={currentBranch?.name || "Pavan Traders"}
-          restrictDeliveryToZipcodes={currentBranch?.restrictDeliveryToZipcodes ?? true}
-          serviceableZipcodes={currentBranch?.serviceableZipcodes ?? []}
           storeLatitude={currentBranch?.latitude}
           storeLongitude={currentBranch?.longitude}
           deliveryRadiusKm={currentBranch?.deliverySettings?.radiusKm}

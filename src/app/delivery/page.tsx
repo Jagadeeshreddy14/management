@@ -13,6 +13,9 @@ import {
   LocateFixed,
   Map as MapIcon,
   MessageCircle,
+  Camera,
+  Image,
+  LoaderCircle,
 } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
 import { formatINR } from "@/lib/money";
@@ -21,6 +24,20 @@ import { buildCustomerWhatsAppAlertUrl } from "@/lib/notifications";
 import type { DeliveryOrder, SafeUser, StoreBranch } from "@/types/domain";
 import { LiveDeliveryMapModal } from "@/components/LiveDeliveryMapModal";
 import { RiderNavigationMap } from "@/components/RiderNavigationMap";
+
+function compressPickupImage(file: File): Promise<string> {
+  return createImageBitmap(file).then((bitmap) => {
+    const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Could not prepare the pickup photo");
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    return canvas.toDataURL("image/jpeg", 0.76);
+  });
+}
 
 export default function DeliveryPortalPage() {
   const { user } = useAppStore();
@@ -33,6 +50,7 @@ export default function DeliveryPortalPage() {
   const watchIdRef = useRef<number | null>(null);
   const [mapOrder, setMapOrder] = useState<DeliveryOrder | null>(null);
   const [message, setMessage] = useState("");
+  const [uploadingProofForOrder, setUploadingProofForOrder] = useState<string | null>(null);
 
   const canAssign = user ? hasPermission(user.role, "delivery:assign") : false;
   const canExecute = user ? hasPermission(user.role, "delivery:execute") : false;
@@ -106,12 +124,20 @@ export default function DeliveryPortalPage() {
 
   const runAction = async (payload: {
     orderId: string;
-    action: "assign" | "accept" | "reject" | "advance" | "deliver" | "fail";
+    action:
+      | "assign"
+      | "accept"
+      | "reject"
+      | "advance"
+      | "pickup_proof"
+      | "deliver"
+      | "fail";
     deliveryPersonId?: string;
     nextStatus?: string;
     otp?: string;
     collectedMethod?: "cash" | "upi";
     reason?: string;
+    pickupProofImages?: string[];
   }) => {
     setMessage("");
     const res = await fetch("/api/delivery/orders", {
@@ -133,16 +159,42 @@ export default function DeliveryPortalPage() {
     if (payload.action === "accept" && isRider) {
       startLiveSharing(payload.orderId);
     }
-    const baseMsg = `Order ${data.order.orderNumber} updated to "${data.order.status.replace(
-      /_/g,
-      " "
-    )}".`;
+    const baseMsg =
+      payload.action === "pickup_proof"
+        ? `Pickup photo proof saved for ${data.order.orderNumber}.`
+        : `Order ${data.order.orderNumber} updated to "${data.order.status.replace(
+            /_/g,
+            " "
+          )}".`;
     setMessage(
       data.emailNotification?.message
         ? `${baseMsg} ${data.emailNotification.message}`
         : baseMsg
     );
     await loadDeliveryOrders();
+  };
+
+  const uploadPickupProof = async (orderId: string, files: FileList | null) => {
+    if (!files?.length) return;
+    setUploadingProofForOrder(orderId);
+    try {
+      const images = await Promise.all(
+        Array.from(files)
+          .slice(0, 3)
+          .map(compressPickupImage)
+      );
+      await runAction({
+        orderId,
+        action: "pickup_proof",
+        pickupProofImages: images,
+      });
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : "Could not prepare pickup photos"
+      );
+    } finally {
+      setUploadingProofForOrder(null);
+    }
   };
 
   const deliveredOrders = orders.filter((o) => o.status === "delivered");
@@ -157,17 +209,23 @@ export default function DeliveryPortalPage() {
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
-            {isRider ? "Delivery Rider Console" : "Delivery Dispatch & Tracking"}
-          </h1>
-          <p className="text-xs text-slate-500 sm:text-sm">
-            {isRider
-              ? `Signed in as ${user?.name}${
-                  user?.vehicleNumber ? ` · Vehicle ${user.vehicleNumber}` : ""
-                } · Live GPS is shared only while an order is active`
-              : "Assign delivery personnel, monitor live GPS tracking & COD reconciliation"}
-          </p>
+        <div className="flex items-start gap-3">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-800">
+            <Truck className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
+              Delivery operations
+            </p>
+            <h1 className="mt-0.5 text-xl font-extrabold tracking-tight text-slate-950 sm:text-2xl">
+              {isRider ? "My delivery route" : "Dispatch center"}
+            </h1>
+            <p className="mt-1 text-xs text-slate-500 sm:text-sm">
+              {isRider
+                ? `${user?.name}${user?.vehicleNumber ? ` · ${user.vehicleNumber}` : ""} · GPS is shared only during active trips`
+                : "Assign riders, review pickup proof, and monitor delivery progress"}
+            </p>
+          </div>
         </div>
       </div>
 
@@ -179,9 +237,9 @@ export default function DeliveryPortalPage() {
 
       {/* Summary KPIs */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">Active Orders</div>
-          <div className="mt-1 text-lg font-bold text-slate-900">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="text-xs font-semibold text-slate-500">Active orders</div>
+          <div className="mt-1 text-2xl font-extrabold text-slate-950">
             {
               orders.filter(
                 (o) =>
@@ -192,23 +250,23 @@ export default function DeliveryPortalPage() {
             }
           </div>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">Completed</div>
-          <div className="mt-1 text-lg font-bold text-emerald-700">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="text-xs font-semibold text-slate-500">Completed</div>
+          <div className="mt-1 text-2xl font-extrabold text-emerald-700">
             {deliveredOrders.length}
           </div>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="text-xs font-semibold text-slate-500">
             {isRider ? "Rider Earnings" : "Active Riders"}
           </div>
-          <div className="mt-1 flex items-center gap-1 text-lg font-bold text-teal-700">
+          <div className="mt-1 flex items-center gap-1 text-2xl font-extrabold text-teal-700">
             {isRider ? formatINR(totalEarningsPaise) : riders.length}
           </div>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">Cash Collected (COD)</div>
-          <div className="mt-1 flex items-center gap-1 text-lg font-bold text-slate-900">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="text-xs font-semibold text-slate-500">Cash collected (COD)</div>
+          <div className="mt-1 flex items-center gap-1 text-2xl font-extrabold text-slate-950">
             <IndianRupee className="h-4 w-4 text-slate-500" />
             {(codCollectedPaise / 100).toFixed(2)}
           </div>
@@ -234,7 +292,7 @@ export default function DeliveryPortalPage() {
             return (
               <div
                 key={ord.id}
-                className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+                className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-emerald-200 hover:shadow-md sm:p-5"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
                   <div>
@@ -246,9 +304,11 @@ export default function DeliveryPortalPage() {
                       <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-[10px] font-bold uppercase text-teal-800">
                         {ord.status.replace(/_/g, " ")}
                       </span>
-                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
-                        ZIP {ord.deliveryZipcode}
-                      </span>
+                      {ord.deliveryZipcode && (
+                        <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                          Postal code {ord.deliveryZipcode}
+                        </span>
+                      )}
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
                           ord.paymentCollected
@@ -391,6 +451,7 @@ export default function DeliveryPortalPage() {
                           </select>
                           <button
                             type="button"
+                            disabled={!riders.length}
                             onClick={() =>
                               runAction({
                                 orderId: ord.id,
@@ -401,7 +462,7 @@ export default function DeliveryPortalPage() {
                                   riders[0]?.id,
                               })
                             }
-                            className="rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white"
+                            className="rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             {ord.deliveryPersonId ? "Reassign" : "Assign Rider"}
                           </button>
@@ -435,60 +496,133 @@ export default function DeliveryPortalPage() {
                     )}
 
                     {(isRider || canExecute) && ord.status === "picked_up" && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          runAction({
-                            orderId: ord.id,
-                            action: "advance",
-                            nextStatus: "out_for_delivery",
-                          })
-                        }
-                        className="inline-flex items-center gap-1 rounded-xl bg-blue-700 px-3 py-2 font-semibold text-white"
-                      >
-                        <Truck className="h-3.5 w-3.5" /> Start Out for Delivery
-                      </button>
+                      <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+                        <div>
+                          <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                            <Camera className="h-4 w-4 text-amber-700" />
+                            Pickup photo proof
+                            <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                              {ord.pickupProofCount ?? 0}/3 uploaded
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                            Take a clear photo of the packed order after pickup. At least one photo is required before starting the route.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100">
+                            {uploadingProofForOrder === ord.id ? (
+                              <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Image className="h-3.5 w-3.5" />
+                            )}
+                            {uploadingProofForOrder === ord.id
+                              ? "Uploading photos…"
+                              : ord.pickupProofCount
+                              ? "Replace photos"
+                              : "Add pickup photos"}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              multiple
+                              disabled={uploadingProofForOrder === ord.id}
+                              onChange={(event) => {
+                                void uploadPickupProof(ord.id, event.currentTarget.files);
+                                event.currentTarget.value = "";
+                              }}
+                              className="sr-only"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            disabled={!ord.pickupProofCount || uploadingProofForOrder === ord.id}
+                            onClick={() =>
+                              runAction({
+                                orderId: ord.id,
+                                action: "advance",
+                                nextStatus: "out_for_delivery",
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            <Truck className="h-3.5 w-3.5" /> Start delivery
+                          </button>
+                        </div>
+                        {!!ord.pickupProofCount && (
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            {Array.from(
+                              { length: Math.min(ord.pickupProofCount, 3) },
+                              (_, index) => (
+                                <img
+                                  key={`${ord.id}-proof-${index}`}
+                                  src={`/api/delivery/proofs?orderId=${encodeURIComponent(
+                                    ord.id
+                                  )}&index=${index}`}
+                                  alt={`Pickup proof ${index + 1} for ${ord.orderNumber}`}
+                                  className="h-16 w-16 rounded-lg border border-amber-200 bg-white object-cover"
+                                />
+                              )
+                            )}
+                          </div>
+                        )}
+                      </div>
                     )}
 
                     {(isRider || canExecute) &&
                       (ord.status === "picked_up" ||
                         ord.status === "out_for_delivery") && (
                         <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <div className="relative flex-1">
-                              <KeyRound className="absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                              <input
-                                type="text"
-                                maxLength={4}
-                                placeholder="Customer 4-digit OTP"
-                                value={otpInputs[ord.id] || ""}
-                                onChange={(e) =>
-                                  setOtpInputs((prev) => ({
-                                    ...prev,
-                                    [ord.id]: e.target.value,
-                                  }))
+                          {ord.paymentMethod === "prepaid_online" ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <div className="relative min-w-[170px] flex-1">
+                                <KeyRound className="absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  pattern="[0-9]*"
+                                  maxLength={4}
+                                  placeholder="Customer 4-digit OTP"
+                                  value={otpInputs[ord.id] || ""}
+                                  onChange={(e) =>
+                                    setOtpInputs((prev) => ({
+                                      ...prev,
+                                      [ord.id]: e.target.value.replace(/\D/g, "").slice(0, 4),
+                                    }))
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-2 pl-8 font-mono text-xs font-bold"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  runAction({
+                                    orderId: ord.id,
+                                    action: "deliver",
+                                    otp: otpInputs[ord.id] || "",
+                                  })
                                 }
-                                className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-2 pl-8 font-mono text-xs font-bold"
-                              />
+                                className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                              >
+                                Verify OTP &amp; complete
+                              </button>
                             </div>
+                          ) : (
                             <button
                               type="button"
                               onClick={() =>
                                 runAction({
                                   orderId: ord.id,
                                   action: "deliver",
-                                  otp: otpInputs[ord.id] || "",
                                   collectedMethod:
-                                    ord.paymentMethod === "upi_on_delivery"
-                                      ? "upi"
-                                      : "cash",
+                                    ord.paymentMethod === "upi_on_delivery" ? "upi" : "cash",
                                 })
                               }
-                              className="rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700"
+                              className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
                             >
-                              Verify OTP &amp; Deliver
+                              Mark delivered
                             </button>
-                          </div>
+                          )}
                           <button
                             type="button"
                             onClick={() =>

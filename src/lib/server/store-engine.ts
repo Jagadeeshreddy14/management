@@ -20,6 +20,7 @@ import type { DatabaseState } from "@/lib/server/seed";
 import { calculateBillTotals, calculateLineAmounts } from "@/lib/money";
 import { HttpError, hashPassword, toSafeUser, verifyPassword } from "@/lib/server/auth";
 import {
+  getDeliveryRadiusKm,
   getDistanceKm,
   isDeliveryLocationServiceable,
 } from "@/lib/delivery-coverage";
@@ -1235,7 +1236,7 @@ export function calculateOnlineOrderQuoteInState(
   user: SafeUser,
   input: {
     storeId: string;
-    deliveryZipcode: string;
+    deliveryZipcode?: string;
     customerLocation?: { latitude: number; longitude: number };
     couponCode?: string;
     items: Array<{ productId: string; quantity: number }>;
@@ -1249,47 +1250,33 @@ export function calculateOnlineOrderQuoteInState(
     throw new HttpError(400, `${store.name} is currently not accepting online orders`);
   }
 
-  const cleanZip = input.deliveryZipcode.trim();
-  if (!/^\d{5,6}$/.test(cleanZip)) {
-    throw new HttpError(400, "Please enter a valid 5 or 6 digit delivery zipcode/pincode");
-  }
-
-  const activeZipMatch = (store.serviceableZipcodes ?? []).find(
-    (z) => z.code === cleanZip && z.isActive
-  );
+  const cleanZip = (input.deliveryZipcode ?? "").trim();
+  const storeLocation =
+    store.latitude !== undefined && store.longitude !== undefined
+      ? { latitude: store.latitude, longitude: store.longitude }
+      : undefined;
   const isServiceable = isDeliveryLocationServiceable({
-    zipcode: cleanZip,
-    restrictDeliveryToZipcodes: store.restrictDeliveryToZipcodes,
-    serviceableZipcodes: store.serviceableZipcodes ?? [],
-    storeLocation:
-      store.latitude !== undefined && store.longitude !== undefined
-        ? { latitude: store.latitude, longitude: store.longitude }
-        : undefined,
+    storeLocation,
     customerLocation: input.customerLocation,
     radiusKm: store.deliverySettings?.radiusKm,
   });
   if (!isServiceable) {
-    const distanceKm = getDistanceKm(
-      store.latitude !== undefined && store.longitude !== undefined
-        ? { latitude: store.latitude, longitude: store.longitude }
-        : undefined,
-      input.customerLocation
-    );
-    if (distanceKm !== null) {
+    if (!storeLocation) {
       throw new HttpError(
         400,
-        `Delivery location is ${distanceKm.toFixed(1)} km from ${store.name}, outside its ${store.deliverySettings?.radiusKm ?? 20} km delivery radius`
+        `Delivery is unavailable because ${store.name} has no map location configured. Contact the store.`
       );
     }
-    const allowedList = (store.serviceableZipcodes ?? [])
-      .filter((z) => z.isActive)
-      .map((z) => z.code)
-      .join(", ");
+    const distanceKm = getDistanceKm(storeLocation, input.customerLocation);
+    if (distanceKm === null) {
+      throw new HttpError(
+        400,
+        "Detect your location or set it on the map to check delivery coverage."
+      );
+    }
     throw new HttpError(
       400,
-      allowedList
-        ? `Delivery is not available in zipcode ${cleanZip} for ${store.name}. Available zipcodes: ${allowedList}`
-        : `Delivery is currently unavailable in zipcode ${cleanZip} for ${store.name}`
+      `Delivery location is ${distanceKm.toFixed(1)} km from ${store.name}, outside its ${getDeliveryRadiusKm(store.deliverySettings?.radiusKm)} km delivery radius`
     );
   }
 
@@ -1348,12 +1335,11 @@ export function calculateOnlineOrderQuoteInState(
       `Minimum order amount for ${store.name} is ₹${(minOrderPaise / 100).toFixed(0)}`
     );
   }
-  const baseZipCharge =
-    activeZipMatch?.deliveryChargePaise ??
-    store.deliverySettings?.baseDeliveryFeePaise ??
-    2500;
+  const baseDeliveryCharge =
+    store.deliverySettings?.baseDeliveryFeePaise ?? 2500;
   const freeAbove = store.deliverySettings?.freeDeliveryAbovePaise ?? 50000;
-  const deliveryChargePaise = netSubtotalPaise >= freeAbove ? 0 : baseZipCharge;
+  const deliveryChargePaise =
+    netSubtotalPaise >= freeAbove ? 0 : baseDeliveryCharge;
   const grandTotalPaise = netSubtotalPaise + deliveryChargePaise;
 
   return {
@@ -1374,7 +1360,7 @@ export function createOnlineDeliveryOrderInState(
   input: {
     storeId: string;
     deliveryAddress: string;
-    deliveryZipcode: string;
+    deliveryZipcode?: string;
     invoiceEmail?: string;
     customerLocation?: { latitude: number; longitude: number };
     deliveryInstructions?: string;
@@ -1488,8 +1474,8 @@ export function createOnlineDeliveryOrderInState(
       {
         status: "placed",
         note: isPaidOnline
-          ? `Order placed & paid (${input.onlinePayment?.transactionId}) for zipcode ${cleanZip}`
-          : `Order placed for zipcode ${cleanZip}`,
+          ? `Order placed & paid (${input.onlinePayment?.transactionId}) within ${store.name} delivery radius`
+          : `Order placed within ${store.name} delivery radius`,
         updatedBy: user.name,
         timestamp: now,
       },
@@ -1507,7 +1493,7 @@ export function createOnlineDeliveryOrderInState(
     action: "ONLINE_ORDER_PLACED",
     entity: "delivery_order",
     entityId: order.id,
-    details: `${order.orderNumber} placed for ${cleanZip} by ${user.name} (₹${(grandTotalPaise / 100).toFixed(2)})`,
+    details: `${order.orderNumber} placed within ${store.name} delivery radius by ${user.name} (₹${(grandTotalPaise / 100).toFixed(2)})`,
   });
 
   return order;
@@ -1972,7 +1958,7 @@ export function updateCustomerAccountInState(
         action: "add_address";
         label: "Home" | "Work" | "Other";
         address: string;
-        zipcode: string;
+        zipcode?: string;
         latitude?: number;
         longitude?: number;
       }
@@ -1985,7 +1971,7 @@ export function updateCustomerAccountInState(
         quantity: number;
         frequency: "daily" | "weekly" | "monthly";
         deliveryAddress: string;
-        deliveryZipcode: string;
+        deliveryZipcode?: string;
         customerLocation?: { latitude: number; longitude: number };
         onlinePayment: {
           provider: "razorpay" | "phonepe";
@@ -2005,14 +1991,15 @@ export function updateCustomerAccountInState(
   const now = new Date().toISOString();
 
   if (input.action === "add_address") {
-    if (!/^\d{5,6}$/.test(input.zipcode.trim())) {
-      throw new HttpError(400, "Valid 5 or 6 digit pincode is required");
+    const zipcode = (input.zipcode ?? "").trim();
+    if (zipcode && !/^\d{5,6}$/.test(zipcode)) {
+      throw new HttpError(400, "Postal code must contain 5 or 6 digits");
     }
     profile.savedAddresses!.push({
       id: uid("addr"),
       label: input.label,
       address: input.address.trim(),
-      zipcode: input.zipcode.trim(),
+      zipcode,
       latitude: input.latitude,
       longitude: input.longitude,
     });
@@ -2035,9 +2022,6 @@ export function updateCustomerAccountInState(
     );
     if (!store) throw new HttpError(404, "Subscription store is unavailable");
     const isServiceable = isDeliveryLocationServiceable({
-      zipcode: input.deliveryZipcode,
-      restrictDeliveryToZipcodes: store.restrictDeliveryToZipcodes,
-      serviceableZipcodes: store.serviceableZipcodes ?? [],
       storeLocation:
         store.latitude !== undefined && store.longitude !== undefined
           ? { latitude: store.latitude, longitude: store.longitude }
@@ -2046,9 +2030,26 @@ export function updateCustomerAccountInState(
       radiusKm: store.deliverySettings?.radiusKm,
     });
     if (!isServiceable) {
+      const storeLocation =
+        store.latitude !== undefined && store.longitude !== undefined
+          ? { latitude: store.latitude, longitude: store.longitude }
+          : undefined;
+      if (!storeLocation) {
+        throw new HttpError(
+          400,
+          `Delivery is unavailable because ${store.name} has no map location configured. Contact the store.`
+        );
+      }
+      const distanceKm = getDistanceKm(storeLocation, input.customerLocation);
+      if (distanceKm === null) {
+        throw new HttpError(
+          400,
+          "Detect your location or set it on the map to check delivery coverage."
+        );
+      }
       throw new HttpError(
         400,
-        `Delivery is not available in zipcode ${input.deliveryZipcode.trim()}`
+        `Delivery location is ${distanceKm.toFixed(1)} km from ${store.name}, outside its ${getDeliveryRadiusKm(store.deliverySettings?.radiusKm)} km delivery radius`
       );
     }
 
@@ -2094,7 +2095,7 @@ export function updateCustomerAccountInState(
       nextDeliveryDate: nextDelivery,
       skippedDates: [],
       deliveryAddress: input.deliveryAddress.trim(),
-      deliveryZipcode: input.deliveryZipcode.trim(),
+      deliveryZipcode: (input.deliveryZipcode ?? "").trim(),
       customerLocation: input.customerLocation,
       initialPaymentAmountPaise: amountPaise,
       paymentProvider: input.onlinePayment.provider,
@@ -2128,12 +2129,21 @@ export function updateDeliveryOrderInState(
   user: SafeUser,
   input: {
     orderId: string;
-    action: "assign" | "accept" | "reject" | "advance" | "deliver" | "fail" | "cancel";
+    action:
+      | "assign"
+      | "accept"
+      | "reject"
+      | "advance"
+      | "pickup_proof"
+      | "deliver"
+      | "fail"
+      | "cancel";
     deliveryPersonId?: string;
     nextStatus?: DeliveryOrderStatus;
     otp?: string;
     collectedMethod?: "cash" | "upi";
     reason?: string;
+    pickupProofImages?: string[];
   }
 ): DeliveryOrder {
   const order = state.deliveryOrders.find(
@@ -2145,7 +2155,7 @@ export function updateDeliveryOrderInState(
 
   if (input.action === "assign") {
     if (!hasPermission(user.role, "delivery:assign")) {
-      throw new HttpError(403, "Only owners or managers can assign delivery personnel");
+      throw new HttpError(403, "Only Admin can assign delivery personnel");
     }
     const rider = state.users.find(
       (u) =>
@@ -2229,7 +2239,13 @@ export function updateDeliveryOrderInState(
       timestamp: now,
     });
   } else if (input.action === "advance") {
-    const next = input.nextStatus || "out_for_delivery";
+    const next = input.nextStatus;
+    if (order.status !== "picked_up" || next !== "out_for_delivery") {
+      throw new HttpError(400, "A picked-up order can only advance to out for delivery");
+    }
+    if (!order.pickupProofImages?.length) {
+      throw new HttpError(400, "Upload pickup photos before starting delivery");
+    }
     order.status = next;
     order.statusHistory.push({
       status: next,
@@ -2237,11 +2253,31 @@ export function updateDeliveryOrderInState(
       updatedBy: user.name,
       timestamp: now,
     });
+  } else if (input.action === "pickup_proof") {
+    if (order.status !== "picked_up") {
+      throw new HttpError(400, "Pickup photos can only be uploaded after pickup");
+    }
+    const images = input.pickupProofImages;
+    if (
+      !images?.length ||
+      images.length > 3 ||
+      images.some((image) => !image.startsWith("delivery-proofs/"))
+    ) {
+      throw new HttpError(400, "Upload between 1 and 3 valid pickup photos");
+    }
+    order.pickupProofImages = images;
+    order.pickupProofUploadedAt = now;
   } else if (input.action === "deliver") {
-    if (!input.otp || input.otp.trim() !== order.deliveryOtp) {
+    if (order.status !== "out_for_delivery") {
+      throw new HttpError(400, "Start the delivery route before marking this order delivered");
+    }
+    if (
+      order.paymentMethod === "prepaid_online" &&
+      (!input.otp || input.otp.trim() !== order.deliveryOtp)
+    ) {
       throw new HttpError(400, "Invalid 4-digit customer delivery OTP");
     }
-    order.otpVerified = true;
+    order.otpVerified = order.paymentMethod === "prepaid_online";
     order.status = "delivered";
     order.paymentCollected = true;
     if (order.paymentMethod !== "prepaid_online") {

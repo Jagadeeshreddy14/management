@@ -15,13 +15,18 @@ import {
 } from "@/lib/server/payments";
 import { HttpError } from "@/lib/server/auth";
 import { createPhonePeCheckout, getPhonePeConfig } from "@/lib/server/phonepe";
-import { isDeliveryLocationServiceable } from "@/lib/delivery-coverage";
+import {
+  getDeliveryRadiusKm,
+  getDistanceKm,
+  isDeliveryLocationServiceable,
+} from "@/lib/delivery-coverage";
+import { optionalPostalCodeSchema } from "@/lib/validation/schemas";
 
 const createOrderPaymentSchema = z.union([
   z.object({
     purpose: z.literal("subscription"),
     storeId: z.string().min(1),
-    deliveryZipcode: z.string().regex(/^\d{5,6}$/),
+    deliveryZipcode: optionalPostalCodeSchema,
     customerLocation: z
       .object({
         latitude: z.number().min(-90).max(90),
@@ -35,7 +40,7 @@ const createOrderPaymentSchema = z.union([
   z.object({
     purpose: z.literal("order").optional(),
     storeId: z.string().min(1),
-    deliveryZipcode: z.string().regex(/^\d{5,6}$/, "Valid 5 or 6 digit zipcode required"),
+    deliveryZipcode: optionalPostalCodeSchema,
     customerLocation: z
       .object({
         latitude: z.number().min(-90).max(90),
@@ -67,22 +72,34 @@ export async function POST(req: NextRequest) {
     let amountPaise: number;
 
     if (parsed.purpose === "subscription") {
-      const isServiceable = Boolean(
-        store &&
-          isDeliveryLocationServiceable({
-            zipcode: parsed.deliveryZipcode,
-            restrictDeliveryToZipcodes: store.restrictDeliveryToZipcodes,
-            serviceableZipcodes: store.serviceableZipcodes ?? [],
-            storeLocation:
-              store.latitude !== undefined && store.longitude !== undefined
-                ? { latitude: store.latitude, longitude: store.longitude }
-                : undefined,
-            customerLocation: parsed.customerLocation,
-            radiusKm: store.deliverySettings?.radiusKm,
-          })
-      );
+      if (!store) throw new HttpError(404, "Store branch not found");
+      const storeLocation =
+        store.latitude !== undefined && store.longitude !== undefined
+          ? { latitude: store.latitude, longitude: store.longitude }
+          : undefined;
+      const isServiceable = isDeliveryLocationServiceable({
+        storeLocation,
+        customerLocation: parsed.customerLocation,
+        radiusKm: store.deliverySettings?.radiusKm,
+      });
       if (!isServiceable) {
-        throw new HttpError(400, `Delivery is not available in zipcode ${parsed.deliveryZipcode}`);
+        if (!storeLocation) {
+          throw new HttpError(
+            400,
+            `Delivery is unavailable because ${store.name} has no map location configured. Contact the store.`
+          );
+        }
+        const distanceKm = getDistanceKm(storeLocation, parsed.customerLocation);
+        if (distanceKm === null) {
+          throw new HttpError(
+            400,
+            "Detect your location or set it on the map to check delivery coverage."
+          );
+        }
+        throw new HttpError(
+          400,
+          `Delivery location is ${distanceKm.toFixed(1)} km from ${store.name}, outside its ${getDeliveryRadiusKm(store.deliverySettings?.radiusKm)} km delivery radius`
+        );
       }
       const product = state.products.find(
         (item) =>

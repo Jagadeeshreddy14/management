@@ -136,7 +136,7 @@ export function createSeedDatabaseState(): DatabaseState {
       acceptsOrders: true,
       onlineOrderingEnabled: true,
       deliverySettings: {
-        radiusKm: 25,
+        radiusKm: 20,
         minOrderAmountPaise: 19900,
         baseDeliveryFeePaise: 2000,
         perKmFeePaise: 200,

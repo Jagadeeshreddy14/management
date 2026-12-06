@@ -7,13 +7,14 @@ import {
   getOrCreateCustomerProfileForUser,
   updateCustomerAccountInState,
 } from "@/lib/server/store-engine";
+import { optionalPostalCodeSchema } from "@/lib/validation/schemas";
 
 const accountMutationSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("add_address"),
     label: z.enum(["Home", "Work", "Other"]),
     address: z.string().min(5).max(240),
-    zipcode: z.string().regex(/^\d{5,6}$/),
+    zipcode: optionalPostalCodeSchema,
     latitude: z.number().min(-90).max(90).optional(),
     longitude: z.number().min(-180).max(180).optional(),
   }),
@@ -32,7 +33,7 @@ const accountMutationSchema = z.discriminatedUnion("action", [
     quantity: z.number().int().positive(),
     frequency: z.enum(["daily", "weekly", "monthly"]),
     deliveryAddress: z.string().min(5).max(240),
-    deliveryZipcode: z.string().regex(/^\d{5,6}$/),
+    deliveryZipcode: optionalPostalCodeSchema,
     customerLocation: z
       .object({
         latitude: z.number().min(-90).max(90),

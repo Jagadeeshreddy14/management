@@ -79,7 +79,6 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "settings:view",
     "sync:manage",
     "delivery:view",
-    "delivery:assign",
     "storefront:view",
   ],
   cashier: [

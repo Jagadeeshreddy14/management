@@ -218,7 +218,9 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
           </div>
         </div>
 
-        {order.status !== "delivered" && order.status !== "cancelled" && (
+        {order.paymentMethod === "prepaid_online" &&
+          order.status !== "delivered" &&
+          order.status !== "cancelled" && (
           <div className="flex items-center gap-1.5 rounded-[10px] bg-[#F59E0B] px-3 py-1.5 text-xs font-bold text-[#202820]">
             <KeyRound className="h-3.5 w-3.5" />
             <span>Delivery OTP:</span>
@@ -316,7 +318,8 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
             <div className="flex items-start gap-1.5 text-[11px] text-[#202820]/75">
               <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#168447]" />
               <span>
-                To: {order.deliveryAddress} ({order.deliveryZipcode})
+                To: {order.deliveryAddress}
+                {order.deliveryZipcode ? ` · ${order.deliveryZipcode}` : ""}
               </span>
             </div>
           </div>

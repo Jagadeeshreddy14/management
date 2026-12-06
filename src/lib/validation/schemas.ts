@@ -51,6 +51,12 @@ export const completePasswordResetSchema = z.object({
   password: z.string().min(6).max(128),
 });
 
+export const optionalPostalCodeSchema = z
+  .string()
+  .regex(/^(?:\d{5,6})?$/, "Postal code must contain 5 or 6 digits")
+  .optional()
+  .default("");
+
 export const registerSchema = z.object({
   name: z.string().min(2).max(80),
   email: z.string().email(),

@@ -10,8 +10,8 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import type LType from "leaflet";
-import type { ServiceableZipcode } from "@/types/domain";
 import {
+  getDeliveryRadiusKm,
   getDistanceKm,
   isDeliveryLocationServiceable,
 } from "@/lib/delivery-coverage";
@@ -75,11 +75,10 @@ interface MapLocationPickerModalProps {
   initialAddress?: string;
   initialZipcode?: string;
   branchName?: string;
-  restrictDeliveryToZipcodes?: boolean;
-  serviceableZipcodes?: ServiceableZipcode[];
   storeLatitude?: number;
   storeLongitude?: number;
   deliveryRadiusKm?: number;
+  showDeliveryCoverage?: boolean;
   onConfirm: (selection: {
     latitude: number;
     longitude: number;
@@ -95,11 +94,10 @@ export function MapLocationPickerModal({
   initialAddress = "",
   initialZipcode = "",
   branchName = "Store",
-  restrictDeliveryToZipcodes = true,
-  serviceableZipcodes = [],
   storeLatitude,
   storeLongitude,
   deliveryRadiusKm = 20,
+  showDeliveryCoverage = true,
   onConfirm,
   onClose,
 }: MapLocationPickerModalProps) {
@@ -164,11 +162,11 @@ export function MapLocationPickerModal({
         if (data.address) setAddress(data.address);
         if (data.zipcode && /^\d{5,6}$/.test(data.zipcode)) {
           setZipcode(data.zipcode);
-          setStatusNote(`PIN ${data.zipcode} found for this location. Verify it before confirming.`);
+          setStatusNote("Address found. Postal code is optional.");
         }
       }
     } catch {
-      // Keep manual address/zipcode editable when offline
+      // Keep manual address details editable when offline.
     } finally {
       if (lookupId === reverseLookupRef.current) setResolving(false);
     }
@@ -527,7 +525,7 @@ export function MapLocationPickerModal({
         setZipcode(postalCode);
         setSearchQuery(result.displayName);
         setSearchResults([]);
-        setStatusNote(`Selected ${result.displayName}. Verify the address and PIN code.`);
+        setStatusNote(`Selected ${result.displayName}. Verify the address.`);
         movePinTo(location.lat(), location.lng(), true);
       } catch (error) {
         console.error("Could not load Google Place details", error);
@@ -548,24 +546,14 @@ export function MapLocationPickerModal({
     movePinTo(result.latitude, result.longitude, true);
   };
 
-  const activeZips = serviceableZipcodes.filter((z) => z.isActive);
-  const matchedZip = activeZips.find((z) => z.code === zipcode.trim());
   const storeLocation =
     storeLatitude !== undefined && storeLongitude !== undefined
       ? { latitude: storeLatitude, longitude: storeLongitude }
       : undefined;
-  const effectiveRadiusKm =
-    Number.isFinite(deliveryRadiusKm) && deliveryRadiusKm >= 0
-      ? deliveryRadiusKm
-      : 20;
+  const effectiveRadiusKm = getDeliveryRadiusKm(deliveryRadiusKm);
   const customerLocation = { latitude: lat, longitude: lon };
   const customerDistanceKm = getDistanceKm(storeLocation, customerLocation);
-  const isWithinRadius =
-    customerDistanceKm !== null && customerDistanceKm <= effectiveRadiusKm;
-  const isZipServiceable = isDeliveryLocationServiceable({
-    zipcode,
-    restrictDeliveryToZipcodes,
-    serviceableZipcodes,
+  const isLocationServiceable = isDeliveryLocationServiceable({
     storeLocation,
     customerLocation,
     radiusKm: effectiveRadiusKm,
@@ -668,7 +656,7 @@ export function MapLocationPickerModal({
             </div>
           </div>
 
-          {/* Resolved Address & Zipcode Footer */}
+          {/* Resolved Address Footer */}
           <div className="space-y-3 border-t border-slate-200 bg-white p-4 text-xs">
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
               <div className="sm:col-span-8">
@@ -684,50 +672,47 @@ export function MapLocationPickerModal({
               </div>
               <div className="sm:col-span-4">
                 <label className="mb-1 block font-semibold text-slate-700">
-                  Delivery PIN code (verify)
+                  Postal code (optional)
                 </label>
                 <input
                   maxLength={6}
                   value={zipcode}
                   onChange={(e) => setZipcode(e.target.value)}
-                  placeholder="6-digit PIN"
+                  placeholder="Optional"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs font-bold"
                 />
               </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div
-                className={`flex items-center gap-1.5 text-xs font-semibold ${
-                  isZipServiceable ? "text-[#168447]" : "text-rose-700"
-                }`}
-              >
-                {isZipServiceable ? (
-                  <>
-                    <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    <span>
-                      {isWithinRadius
-                        ? zipcode
-                          ? `Within ${effectiveRadiusKm} km of ${branchName} (${customerDistanceKm?.toFixed(1)} km)`
-                          : `Within ${effectiveRadiusKm} km of ${branchName}; enter a PIN code`
-                        : zipcode
-                          ? `Serviceable by ${branchName} (${zipcode})`
-                          : `Select or enter a zipcode served by ${branchName}`}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <AlertTriangle className="h-4 w-4 shrink-0" />
-                    <span>
-                      {customerDistanceKm !== null
-                        ? `${customerDistanceKm.toFixed(1)} km from ${branchName}; delivery radius is ${effectiveRadiusKm} km. Supported PINs: `
-                        : `Zipcode ${zipcode} is not available from ${branchName}. Supported PINs: `}
-                      {activeZips.map((z) => z.code).join(", ") || "None"}
-                    </span>
-                  </>
-                )}
-              </div>
-
+              {showDeliveryCoverage && (
+                <div
+                  className={`flex items-center gap-1.5 text-xs font-semibold ${
+                    isLocationServiceable ? "text-[#168447]" : "text-rose-700"
+                  }`}
+                >
+                  {isLocationServiceable ? (
+                    <>
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      <span>
+                        Within {effectiveRadiusKm} km of {branchName} (
+                        {customerDistanceKm?.toFixed(1)} km)
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <AlertTriangle className="h-4 w-4 shrink-0" />
+                      <span>
+                        {customerDistanceKm !== null
+                          ? `${customerDistanceKm.toFixed(1)} km from ${branchName}; delivery radius is ${effectiveRadiusKm} km.`
+                          : hasStoreLocation
+                            ? "Choose your delivery location on the map to check distance."
+                            : `${branchName} needs a map location before delivery can be checked.`}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
               <div className="flex gap-2">
                 <button
                   type="button"
