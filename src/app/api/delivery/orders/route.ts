@@ -92,10 +92,15 @@ export async function PATCH(req: NextRequest) {
       | { sent: boolean; provider: string; toEmail: string; message: string }
       | undefined;
 
-    if (outcome.customerEmail && outcome.business) {
+    const targetEmail =
+      outcome.order.status === "delivered"
+        ? outcome.order.invoiceEmail || outcome.customerEmail
+        : outcome.customerEmail;
+
+    if (targetEmail && outcome.business) {
       try {
         const res = await sendOrderMilestoneEmail({
-          toEmail: outcome.customerEmail,
+          toEmail: targetEmail,
           order: outcome.order,
           business: outcome.business,
           branch: outcome.branch,
@@ -112,8 +117,8 @@ export async function PATCH(req: NextRequest) {
         emailNotification = {
           sent: false,
           provider: "error",
-          toEmail: outcome.customerEmail,
-          message: `Milestone email skipped (${outcome.customerEmail}): ${errText}`,
+          toEmail: targetEmail,
+          message: `Milestone email skipped (${targetEmail}): ${errText}`,
         };
       }
     }

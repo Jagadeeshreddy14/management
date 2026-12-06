@@ -29,6 +29,7 @@ export interface SessionPayload {
   userId: string;
   businessId: string;
   role: UserRole;
+  sessionVersion?: number;
   exp: number;
 }
 
@@ -70,11 +71,14 @@ export function verifySessionToken(token: string | undefined): SessionPayload | 
   }
 }
 
-export async function setSessionCookie(user: Pick<UserAccount, "id" | "businessId" | "role">): Promise<void> {
+export async function setSessionCookie(
+  user: Pick<UserAccount, "id" | "businessId" | "role"> & { sessionVersion?: number }
+): Promise<void> {
   const token = signSessionToken({
     userId: user.id,
     businessId: user.businessId,
     role: user.role,
+    sessionVersion: user.sessionVersion ?? 0,
   });
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE, token, {

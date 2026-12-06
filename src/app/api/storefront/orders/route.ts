@@ -110,7 +110,7 @@ export async function POST(req: NextRequest) {
       | { sent: boolean; provider: string; toEmail: string; message: string }
       | undefined;
 
-    const targetEmail = parsed.invoiceEmail?.trim() || created.customerEmail;
+    const targetEmail = created.order.invoiceEmail || created.customerEmail;
 
     if (targetEmail && created.business && created.saleInvoice) {
       try {

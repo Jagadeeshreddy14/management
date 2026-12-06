@@ -629,3 +629,40 @@ export async function sendOrderMilestoneEmail(params: {
     businessName: params.business.name,
   });
 }
+
+function escapeEmailHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export async function sendPasswordResetEmail(params: {
+  toEmail: string;
+  name: string;
+  resetUrl: string;
+}): Promise<EmailDispatchResult> {
+  const subject = "Reset your KiranaPro password";
+  const html = `<!doctype html>
+<html>
+  <body style="margin:0;padding:24px;background:#F4F7F4;font-family:Arial,Helvetica,sans-serif;color:#202820;">
+    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:24px;">
+      <h1 style="margin:0 0 12px;font-size:20px;">Password reset</h1>
+      <p style="font-size:14px;line-height:1.5;">Hi ${escapeEmailHtml(params.name)}, use the button below to choose a new password. This link expires in 30 minutes and can only be used once.</p>
+      <p style="margin:24px 0;">
+        <a href="${escapeEmailHtml(params.resetUrl)}" style="display:inline-block;padding:12px 18px;border-radius:8px;background:#168447;color:#ffffff;text-decoration:none;font-weight:700;">Reset password</a>
+      </p>
+      <p style="font-size:12px;color:#64748b;">If you did not request this, you can ignore this email.</p>
+    </div>
+  </body>
+</html>`;
+
+  return dispatchHtmlEmail({
+    toEmail: params.toEmail,
+    subject,
+    html,
+    businessName: "KiranaPro",
+  });
+}

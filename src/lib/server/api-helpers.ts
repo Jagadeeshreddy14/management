@@ -19,6 +19,7 @@ export async function getCurrentUserFromSession(
     (u) => u.id === payload.userId && u.businessId === payload.businessId
   );
   if (!user || user.status !== "active") return null;
+  if ((user.sessionVersion ?? 0) !== (payload.sessionVersion ?? 0)) return null;
   return toSafeUser(user);
 }
 

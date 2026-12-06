@@ -5,6 +5,7 @@ import type {
   CustomerSummary,
   DeliveryOrder,
   Product,
+  PasswordResetRecord,
   ReturnRecord,
   SaleRecord,
   StockBatch,
@@ -28,6 +29,7 @@ export interface DatabaseState {
   returns: ReturnRecord[];
   customers: CustomerSummary[];
   deliveryOrders: DeliveryOrder[];
+  passwordResetTokens: PasswordResetRecord[];
   auditLogs: AuditLog[];
 }
 
@@ -45,6 +47,7 @@ export function createEmptyDatabaseState(): DatabaseState {
     returns: [],
     customers: [],
     deliveryOrders: [],
+    passwordResetTokens: [],
     auditLogs: [],
   };
 }
@@ -1055,6 +1058,7 @@ export function createSeedDatabaseState(): DatabaseState {
     returns: [],
     customers,
     deliveryOrders,
+    passwordResetTokens: [],
     auditLogs,
   };
 }

@@ -116,6 +116,7 @@ export interface UserAccount {
   role: UserRole;
   status: AccountStatus;
   passwordHash: string;
+  sessionVersion?: number;
   vehicleNumber?: string;
   approvedBy?: string;
   approvedAt?: string;
@@ -137,6 +138,13 @@ export interface SafeUser {
   vehicleNumber?: string;
   lastLoginAt?: string;
   createdAt: string;
+}
+
+export interface PasswordResetRecord {
+  userId: string;
+  tokenHash: string;
+  createdAt: string;
+  expiresAt: string;
 }
 
 export interface Category {
@@ -482,6 +490,7 @@ export interface DeliveryOrder {
   customerId: string;
   customerName: string;
   customerPhone: string;
+  invoiceEmail?: string;
   deliveryAddress: string;
   deliveryZipcode: string;
   customerLocation?: {

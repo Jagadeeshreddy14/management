@@ -68,11 +68,16 @@ export async function POST(req: NextRequest) {
       throw new HttpError(403, "Only Admin and Customer accounts can sign in");
     }
     const identifier = parsed.identifier || parsed.email || "";
-    const user = await mutateDatabaseState((state) =>
-      authenticateUser(state, identifier, parsed.password, parsed.expectedRole)
-    );
-    await setSessionCookie(user);
-    return NextResponse.json({ user });
+    const authenticated = await mutateDatabaseState((state) => {
+      const user = authenticateUser(state, identifier, parsed.password, parsed.expectedRole);
+      const account = state.users.find((candidate) => candidate.id === user.id);
+      return { user, sessionVersion: account?.sessionVersion ?? 0 };
+    });
+    await setSessionCookie({
+      ...authenticated.user,
+      sessionVersion: authenticated.sessionVersion,
+    });
+    return NextResponse.json({ user: authenticated.user });
   } catch (err) {
     return handleApiError(err);
   }

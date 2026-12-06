@@ -2,8 +2,12 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { calculateBillTotals, calculateLineAmounts } from "@/lib/money";
-import { assertAuthorized, toSafeUser } from "@/lib/server/auth";
+import { assertAuthorized, toSafeUser, verifyPassword } from "@/lib/server/auth";
 import { createEmptyDatabaseState, createSeedDatabaseState } from "@/lib/server/seed";
+import {
+  completePasswordReset,
+  issuePasswordResetToken,
+} from "@/lib/server/password-reset";
 import {
   authenticateUser,
   createOnlineDeliveryOrderInState,
@@ -84,6 +88,34 @@ describe("Fresh workspace bootstrap", () => {
     assert.equal(state.businesses[0].pincode, "411001");
     assert.equal(state.stores[0].latitude, undefined);
     assert.equal(state.stores[0].longitude, undefined);
+  });
+});
+
+describe("Password recovery", () => {
+  it("uses expiring, one-time tokens and advances the account session version", () => {
+    const state = createSeedDatabaseState();
+    const customer = state.users.find((user) => user.role === "customer")!;
+    const now = Date.now();
+    const issued = issuePasswordResetToken(state, customer.email, now);
+
+    assert.ok(issued);
+    assert.notEqual(state.passwordResetTokens[0].tokenHash, issued.token);
+    assert.equal(issuePasswordResetToken(state, customer.email, now + 30_000), null);
+    assert.equal(completePasswordReset(state, issued.token, "NewPassword!23", now + 1_000), true);
+    assert.equal(verifyPassword("NewPassword!23", customer.passwordHash), true);
+    assert.equal(customer.sessionVersion, 1);
+    assert.equal(state.passwordResetTokens.length, 0);
+    assert.equal(completePasswordReset(state, issued.token, "AnotherPassword!23", now + 2_000), false);
+  });
+
+  it("does not issue tokens for unknown accounts or accept expired tokens", () => {
+    const state = createSeedDatabaseState();
+    assert.equal(issuePasswordResetToken(state, "missing@example.test"), null);
+
+    const customer = state.users.find((user) => user.role === "customer")!;
+    const issued = issuePasswordResetToken(state, customer.email, 1_000_000);
+    assert.ok(issued);
+    assert.equal(completePasswordReset(state, issued.token, "NewPassword!23", 2_801_001), false);
   });
 });
 
@@ -239,11 +271,13 @@ describe("Indiranagar delivery PIN coverage", () => {
       storeId: branch.id,
       deliveryAddress: "Kengeri, Bengaluru",
       deliveryZipcode: "560060",
+      invoiceEmail: "invoice@example.test",
       paymentMethod: "cod",
       items: [{ productId: "prod_tata_tea", quantity: 1 }],
     });
 
     assert.equal(order.deliveryZipcode, "560060");
+    assert.equal(order.invoiceEmail, "invoice@example.test");
   });
 });
 
@@ -464,6 +498,8 @@ describe("KiranaPro RBAC & Account Security", () => {
     assert.equal(customer.role, "customer");
     assert.equal(getDefaultRouteForRole(customer.role), "/shop");
     assert.equal(canAccessRoute(customer.role, "/shop"), true);
+    assert.equal(canAccessRoute(customer.role, "/forgot-password"), true);
+    assert.equal(canAccessRoute(customer.role, "/reset-password"), true);
     assert.equal(canAccessRoute(customer.role, "/pos"), false);
 
     // Pending delivery person cannot sign in until approved

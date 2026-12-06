@@ -160,7 +160,12 @@ export function getDefaultRouteForRole(role: UserRole): string {
 }
 
 export function canAccessRoute(role: UserRole, pathname: string): boolean {
-  if (pathname === "/login" || pathname === "/register") return true;
+  if (
+    pathname === "/login" ||
+    pathname === "/register" ||
+    pathname === "/forgot-password" ||
+    pathname === "/reset-password"
+  ) return true;
   if (pathname === "/") return hasPermission(role, "dashboard:view");
   if (pathname.startsWith("/pos/returns")) return hasPermission(role, "pos:return");
   if (pathname.startsWith("/pos")) return hasPermission(role, "pos:bill");

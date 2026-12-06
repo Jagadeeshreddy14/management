@@ -28,7 +28,11 @@ function ensureStateMigrated(state: DatabaseState): DatabaseState {
   if (!Array.isArray(state.sales)) state.sales = [];
   if (!Array.isArray(state.returns)) state.returns = [];
   if (!Array.isArray(state.customers)) state.customers = [];
+  if (!Array.isArray(state.passwordResetTokens)) state.passwordResetTokens = [];
   if (!Array.isArray(state.auditLogs)) state.auditLogs = [];
+  for (const user of state.users) {
+    if (typeof user.sessionVersion !== "number") user.sessionVersion = 0;
+  }
 
   if (!Array.isArray(state.deliveryOrders)) {
     state.deliveryOrders = [];

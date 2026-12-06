@@ -42,6 +42,15 @@ export const loginSchema = z.object({
   path: ["identifier"],
 });
 
+export const requestPasswordResetSchema = z.object({
+  email: z.string().email().max(254),
+});
+
+export const completePasswordResetSchema = z.object({
+  token: z.string().min(20).max(128),
+  password: z.string().min(6).max(128),
+});
+
 export const registerSchema = z.object({
   name: z.string().min(2).max(80),
   email: z.string().email(),

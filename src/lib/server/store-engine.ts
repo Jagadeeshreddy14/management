@@ -1313,6 +1313,7 @@ export function createOnlineDeliveryOrderInState(
     storeId: string;
     deliveryAddress: string;
     deliveryZipcode: string;
+    invoiceEmail?: string;
     customerLocation?: { latitude: number; longitude: number };
     deliveryInstructions?: string;
     couponCode?: string;
@@ -1399,6 +1400,7 @@ export function createOnlineDeliveryOrderInState(
     customerId: user.id,
     customerName: user.name,
     customerPhone: user.phone,
+    invoiceEmail: input.invoiceEmail?.trim().toLowerCase() || user.email,
     deliveryAddress: input.deliveryAddress,
     deliveryZipcode: cleanZip,
     customerLocation: input.customerLocation,
