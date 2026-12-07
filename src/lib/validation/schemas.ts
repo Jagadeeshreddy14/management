@@ -91,11 +91,85 @@ export const businessSettingsSchema = z.object({
   pincode: z.string().regex(/^\d{6}$/, "Valid 6-digit pincode required"),
   phone: z.string().min(10).max(15),
   email: z.string().email().optional().or(z.literal("")),
+  logoUrl: z.string().url().max(2048).optional().or(z.literal("")),
   taxPricingMode: z.enum(["exclusive", "inclusive"]),
   invoicePrefix: z.string().min(1).max(12),
   defaultPaperSize: z.enum(["58mm", "80mm", "a4"]),
   receiptFooter: z.string().max(240),
   upiId: z.string().max(100).optional().or(z.literal("")),
+});
+
+const storefrontImageUrlSchema = z
+  .string()
+  .url()
+  .max(2048)
+  .refine((value) => value.startsWith("https://"), "Image URL must use HTTPS");
+
+const storefrontCouponSchema = z.object({
+  id: z.string().min(1).max(80),
+  code: z
+    .string()
+    .trim()
+    .min(3)
+    .max(24)
+    .regex(/^[A-Z0-9_-]+$/, "Coupon codes may use uppercase letters, numbers, _ and -")
+    .transform((value) => value.toUpperCase()),
+  title: z.string().trim().min(2).max(100),
+  discountType: z.enum(["fixed", "percent"]),
+  discountValue: z.number().int().positive(),
+  minOrderAmountPaise: z.number().int().min(0),
+  maxDiscountPaise: z.number().int().positive().optional(),
+  isActive: z.boolean(),
+}).superRefine((coupon, ctx) => {
+  if (coupon.discountType === "percent" && coupon.discountValue > 100) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Percentage discount cannot exceed 100%",
+      path: ["discountValue"],
+    });
+  }
+});
+
+export const storefrontMarketingSchema = z.object({
+  logoUrl: storefrontImageUrlSchema.or(z.literal("")),
+  storefrontPosters: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(80),
+        title: z.string().trim().min(2).max(100),
+        subtitle: z.string().trim().max(180),
+        imageUrl: storefrontImageUrlSchema,
+        isActive: z.boolean(),
+      })
+    )
+    .max(8),
+  storefrontOffers: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(80),
+        title: z.string().trim().min(2).max(100),
+        description: z.string().trim().min(2).max(180),
+        couponCode: z
+          .string()
+          .trim()
+          .max(24)
+          .regex(/^[A-Z0-9_-]*$/, "Coupon codes may use uppercase letters, numbers, _ and -")
+          .transform((value) => value || undefined)
+          .optional(),
+        isActive: z.boolean(),
+      })
+    )
+    .max(12),
+  storefrontCoupons: z.array(storefrontCouponSchema).max(20),
+}).superRefine((settings, ctx) => {
+  const couponCodes = settings.storefrontCoupons.map((coupon) => coupon.code);
+  if (new Set(couponCodes).size !== couponCodes.length) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Coupon codes must be unique",
+      path: ["storefrontCoupons"],
+    });
+  }
 });
 
 export const storeDeliverySettingsSchema = z.object({

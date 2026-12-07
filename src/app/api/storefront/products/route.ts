@@ -7,6 +7,7 @@ import {
   resolveStoreIdForUser,
 } from "@/lib/server/api-helpers";
 import { getProductImageUrl } from "@/lib/product-images";
+import { getStorefrontCoupons } from "@/lib/storefront-promotions";
 
 export async function GET(req: NextRequest) {
   try {
@@ -47,8 +48,36 @@ export async function GET(req: NextRequest) {
       }));
 
     const categories = state.categories.filter((c) => c.businessId === user.businessId);
+    const business = state.businesses.find(
+      (candidate) => candidate.id === user.businessId
+    );
+    const activeCoupons = getStorefrontCoupons(business).filter(
+      (coupon) => coupon.isActive
+    );
+    const storefront = business
+      ? {
+          name: business.name,
+          logoUrl: business.logoUrl,
+          storefrontPosters: (business.storefrontPosters ?? []).filter(
+            (poster) => poster.isActive
+          ),
+          storefrontOffers: (business.storefrontOffers ?? []).filter(
+            (offer) =>
+              offer.isActive &&
+              (!offer.couponCode ||
+                activeCoupons.some((coupon) => coupon.code === offer.couponCode))
+          ),
+          storefrontCoupons: activeCoupons,
+        }
+      : null;
 
-    return NextResponse.json({ products, categories, branches, storeId });
+    return NextResponse.json({
+      products,
+      categories,
+      branches,
+      storeId,
+      business: storefront,
+    });
   } catch (err) {
     return handleApiError(err);
   }

@@ -33,6 +33,33 @@ export type TaxPricingMode = "exclusive" | "inclusive";
 
 export type InvoicePaperSize = "58mm" | "80mm" | "a4";
 
+export interface StorefrontPoster {
+  id: string;
+  title: string;
+  subtitle: string;
+  imageUrl: string;
+  isActive: boolean;
+}
+
+export interface StorefrontOffer {
+  id: string;
+  title: string;
+  description: string;
+  couponCode?: string;
+  isActive: boolean;
+}
+
+export interface StorefrontCoupon {
+  id: string;
+  code: string;
+  title: string;
+  discountType: "fixed" | "percent";
+  discountValue: number;
+  minOrderAmountPaise: number;
+  maxDiscountPaise?: number;
+  isActive: boolean;
+}
+
 export type StockMovementType =
   | "opening"
   | "purchase"
@@ -57,6 +84,9 @@ export interface Business {
   phone: string;
   email?: string;
   logoUrl?: string;
+  storefrontPosters?: StorefrontPoster[];
+  storefrontOffers?: StorefrontOffer[];
+  storefrontCoupons?: StorefrontCoupon[];
   taxPricingMode: TaxPricingMode;
   invoicePrefix: string;
   nextInvoiceSequence: number;

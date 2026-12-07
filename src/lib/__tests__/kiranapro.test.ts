@@ -364,6 +364,63 @@ describe("Store-radius delivery coverage", () => {
   });
 });
 
+describe("Storefront coupon configuration", () => {
+  it("uses saved coupon rules and rejects disabled coupon codes", () => {
+    const state = createSeedDatabaseState();
+    const customer = toSafeUser(
+      state.users.find((user) => user.role === "customer")!
+    );
+    const business = state.businesses.find(
+      (item) => item.id === customer.businessId
+    )!;
+    business.storefrontCoupons = [
+      {
+        id: "coupon_welcome20",
+        code: "WELCOME20",
+        title: "20% off up to ₹10",
+        discountType: "percent",
+        discountValue: 20,
+        minOrderAmountPaise: 0,
+        maxDiscountPaise: 1000,
+        isActive: true,
+      },
+      {
+        id: "coupon_fixed90",
+        code: "FIXED90",
+        title: "₹90 off",
+        discountType: "fixed",
+        discountValue: 9000,
+        minOrderAmountPaise: 0,
+        maxDiscountPaise: 5000,
+        isActive: true,
+      },
+    ];
+    const input = {
+      storeId: "store_indiranagar",
+      deliveryZipcode: "560038",
+      customerLocation: { latitude: 12.9784, longitude: 77.6408 },
+      couponCode: "welcome20",
+      items: [{ productId: "prod_aashirvaad_5kg", quantity: 1 }],
+    };
+
+    const quote = calculateOnlineOrderQuoteInState(state, customer, input);
+    assert.equal(quote.appliedCoupon, "WELCOME20");
+    assert.equal(quote.discountPaise, 1000);
+
+    const fixedQuote = calculateOnlineOrderQuoteInState(state, customer, {
+      ...input,
+      couponCode: "FIXED90",
+    });
+    assert.equal(fixedQuote.discountPaise, 9000);
+
+    business.storefrontCoupons[0].isActive = false;
+    assert.throws(
+      () => calculateOnlineOrderQuoteInState(state, customer, input),
+      /invalid or inactive/
+    );
+  });
+});
+
 describe("Delivery PIN finder", () => {
   it("uses an exact Indian postal-code search for six-digit PINs", async () => {
     const originalFetch = globalThis.fetch;

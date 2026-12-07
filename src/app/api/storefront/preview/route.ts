@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDatabaseState } from "@/lib/server/repository";
 import { handleApiError } from "@/lib/server/api-helpers";
 import { getProductImageUrl } from "@/lib/product-images";
+import { getStorefrontCoupons } from "@/lib/storefront-promotions";
 
 export async function GET(req: NextRequest) {
   try {
@@ -78,6 +79,9 @@ export async function GET(req: NextRequest) {
     const business = state.businesses.find(
       (candidate) => candidate.id === store.businessId
     );
+    const activeCoupons = getStorefrontCoupons(business).filter(
+      (coupon) => coupon.isActive
+    );
 
     return NextResponse.json({
       products,
@@ -88,7 +92,20 @@ export async function GET(req: NextRequest) {
       branches,
       storeId: store.id,
       business: business
-        ? { name: business.name, logoUrl: business.logoUrl }
+        ? {
+            name: business.name,
+            logoUrl: business.logoUrl,
+            storefrontPosters: (business.storefrontPosters ?? []).filter(
+              (poster) => poster.isActive
+            ),
+            storefrontOffers: (business.storefrontOffers ?? []).filter(
+              (offer) =>
+                offer.isActive &&
+                (!offer.couponCode ||
+                  activeCoupons.some((coupon) => coupon.code === offer.couponCode))
+            ),
+            storefrontCoupons: activeCoupons,
+          }
         : null,
     });
   } catch (error) {

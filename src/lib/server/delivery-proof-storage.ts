@@ -1,10 +1,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { v2 as cloudinary } from "cloudinary";
 import { getStorage } from "firebase-admin/storage";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
 import { HttpError } from "@/lib/server/auth";
+import { getCloudinaryClient } from "@/lib/server/cloudinary-client";
 
 const LOCAL_PROOF_DIRECTORY = path.join(
   process.cwd(),
@@ -13,28 +13,6 @@ const LOCAL_PROOF_DIRECTORY = path.join(
 );
 const MAX_IMAGE_BYTES = 600_000;
 const CLOUDINARY_PROOF_PREFIX = "delivery-proofs/cloudinary/";
-
-function getCloudinaryClient() {
-  const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
-  const apiKey = process.env.CLOUDINARY_API_KEY?.trim();
-  const apiSecret = process.env.CLOUDINARY_API_SECRET?.trim();
-  const hasAnyCredential = Boolean(cloudName || apiKey || apiSecret);
-  if (!hasAnyCredential) return null;
-  if (!cloudName || !apiKey || !apiSecret) {
-    throw new HttpError(
-      503,
-      "Cloudinary is only partially configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET."
-    );
-  }
-
-  cloudinary.config({
-    cloud_name: cloudName,
-    api_key: apiKey,
-    api_secret: apiSecret,
-    secure: true,
-  });
-  return cloudinary;
-}
 
 function cloudinaryPublicIdFromKey(key: string): string {
   const publicId = key.slice(CLOUDINARY_PROOF_PREFIX.length);

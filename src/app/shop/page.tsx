@@ -71,6 +71,10 @@ import {
   type StorefrontProduct,
 } from "@/components/ShopProductCard";
 import { getCategoryImageUrl, getProductImageUrl } from "@/lib/product-images";
+import {
+  calculateCouponDiscountPaise,
+  getStorefrontCoupons,
+} from "@/lib/storefront-promotions";
 
 type NavSection = "home" | "categories" | "search" | "cart" | "orders" | "account";
 type AccountSubTab = "addresses" | "wishlist" | "subscriptions" | "payments" | "support";
@@ -90,6 +94,11 @@ type CustomerInstallPromptEvent = Event & {
   userChoice?: Promise<{ outcome: "accepted" | "dismissed" }>;
 };
 
+type StorefrontMarketing = Pick<
+  Business,
+  "name" | "logoUrl" | "storefrontPosters" | "storefrontOffers" | "storefrontCoupons"
+>;
+
 export default function CustomerShopPage() {
   const router = useRouter();
   const { user, activeStoreId, setActiveStoreId, logout } = useAppStore();
@@ -104,6 +113,8 @@ export default function CustomerShopPage() {
   const [branches, setBranches] = useState<StoreBranch[]>([]);
   const [orderStores, setOrderStores] = useState<StoreBranch[]>([]);
   const [business, setBusiness] = useState<Business | null>(null);
+  const [storefrontMarketing, setStorefrontMarketing] =
+    useState<StorefrontMarketing | null>(null);
   const [storefrontName, setStorefrontName] = useState("");
   const [installPrompt, setInstallPrompt] = useState<CustomerInstallPromptEvent | null>(null);
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
@@ -224,6 +235,7 @@ export default function CustomerShopPage() {
         setProducts(p.products ?? []);
         setCategories(p.categories ?? []);
         setBranches(p.branches ?? []);
+        if (p.business) setStorefrontMarketing(p.business);
         if (p.business?.name) setStorefrontName(p.business.name);
         if (p.storeId && p.storeId !== activeStoreId) {
           setActiveStoreId(p.storeId);
@@ -238,7 +250,9 @@ export default function CustomerShopPage() {
         const o = await ordRes.json();
         setOrders(o.orders ?? []);
         if (o.stores) setOrderStores(o.stores);
-        if (o.business) setBusiness(o.business);
+        if (o.business) {
+          setBusiness(o.business);
+        }
         if (o.invoicesByOrderId) setInvoicesByOrderId(o.invoicesByOrderId);
       }
       if (accRes?.ok) {
@@ -631,13 +645,20 @@ export default function CustomerShopPage() {
   );
   const mrpSavingsPaise = Math.max(0, mrpTotalPaise - subtotalPaise);
 
+  const storefrontCoupons = useMemo(
+    () =>
+      getStorefrontCoupons(storefrontMarketing ?? business).filter(
+        (coupon) => coupon.isActive
+      ),
+    [storefrontMarketing, business]
+  );
   const couponDiscountPaise = useMemo(() => {
-    if (appliedCoupon === "PAVAN50" && subtotalPaise >= 30000) return 5000;
-    if (appliedCoupon === "FRESH10") {
-      return Math.min(10000, Math.round(subtotalPaise * 0.1));
-    }
-    return 0;
-  }, [appliedCoupon, subtotalPaise]);
+    const coupon = storefrontCoupons.find(
+      (item) => item.code === appliedCoupon
+    );
+    if (!coupon) return 0;
+    return calculateCouponDiscountPaise(coupon, subtotalPaise) ?? 0;
+  }, [appliedCoupon, subtotalPaise, storefrontCoupons]);
 
   const netSubtotalPaise = Math.max(0, subtotalPaise - couponDiscountPaise);
   const baseDeliveryCharge =
@@ -671,28 +692,41 @@ export default function CustomerShopPage() {
     }));
   };
 
-  const handleApplyCoupon = () => {
+  const applyCouponCode = (value: string) => {
     setErrorMsg("");
-    const code = couponInput.trim().toUpperCase();
+    const code = value.trim().toUpperCase();
     if (!code) {
       setAppliedCoupon("");
       return;
     }
-    if (code === "PAVAN50") {
-      if (subtotalPaise < 30000) {
-        setErrorMsg("Coupon PAVAN50 requires minimum cart value of ₹300.");
-        return;
-      }
-      setAppliedCoupon("PAVAN50");
-      setMessage("Coupon PAVAN50 applied (₹50 OFF)!");
+    const coupon = storefrontCoupons.find((item) => item.code === code);
+    if (!coupon) {
+      const availableCodes = storefrontCoupons.map((item) => item.code).join(", ");
+      setErrorMsg(
+        availableCodes
+          ? `Invalid coupon "${code}". Available offers: ${availableCodes}.`
+          : `Coupon "${code}" is not available.`
+      );
       return;
     }
-    if (code === "FRESH10") {
-      setAppliedCoupon("FRESH10");
-      setMessage("Coupon FRESH10 applied (10% OFF up to ₹100)!");
+    const discount = calculateCouponDiscountPaise(coupon, subtotalPaise);
+    if (discount === null) {
+      setErrorMsg(
+        `${code} requires a minimum cart value of ${formatINR(coupon.minOrderAmountPaise)}.`
+      );
       return;
     }
-    setErrorMsg(`Invalid coupon "${code}". Available offers: PAVAN50, FRESH10.`);
+    if (discount === 0) {
+      setErrorMsg("Add products to your cart before applying a coupon.");
+      return;
+    }
+    setCouponInput(code);
+    setAppliedCoupon(code);
+    setMessage(`Coupon ${code} applied!`);
+  };
+
+  const handleApplyCoupon = () => {
+    applyCouponCode(couponInput);
   };
 
   const submitConfirmedOrder = async (onlinePayment?: VerifiedOnlinePayment) => {
@@ -1081,7 +1115,7 @@ export default function CustomerShopPage() {
                 <input
                   value={couponInput}
                   onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                  placeholder="Coupon (PAVAN50 / FRESH10)"
+                  placeholder="Enter coupon code"
                   className="w-full rounded-[10px] border border-slate-300 py-2 pr-2 pl-8 font-mono text-xs uppercase"
                 />
               </div>
@@ -1387,13 +1421,15 @@ export default function CustomerShopPage() {
             ? `Delivery OTP ${o.deliveryOtp}`
             : "Delivery updates will appear here",
       }));
-    items.push({
-      id: "offer_pavan50",
-      title: "Today's Offer: Use PAVAN50",
-      subtitle: "Flat ₹50 off on grocery orders of ₹300 or more",
-    });
+    items.push(
+      ...storefrontCoupons.slice(0, 3).map((coupon) => ({
+        id: `offer_${coupon.id}`,
+        title: `Store offer: Use ${coupon.code}`,
+        subtitle: coupon.title,
+      }))
+    );
     return items;
-  }, [orders]);
+  }, [orders, storefrontCoupons]);
 
   const isAccountLayout = section === "account" || section === "orders";
 
@@ -1410,12 +1446,20 @@ export default function CustomerShopPage() {
                 onClick={() => setSection("home")}
                 className="kp-action kp-brand-link flex shrink-0 items-center gap-2.5 text-left"
               >
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-[#173b2b]">
-                  <ShoppingCart className="kp-brand-cart h-6 w-6" />
+                <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-white text-[#173b2b]">
+                  {storefrontMarketing?.logoUrl ? (
+                    <img
+                      src={storefrontMarketing.logoUrl}
+                      alt=""
+                      className="h-full w-full object-contain p-1"
+                    />
+                  ) : (
+                    <ShoppingCart className="kp-brand-cart h-6 w-6" />
+                  )}
                 </span>
                 <span>
                   <span className="block text-lg font-extrabold leading-tight tracking-tight">
-                    Kirana<span className="text-amber-300">Pro</span>
+                    {storefrontMarketing?.name || storefrontName || "KiranaPro"}
                   </span>
                   <span className="block text-[10px] font-medium italic leading-tight text-white/85">
                     Fresh Groceries Delivered
@@ -1797,6 +1841,87 @@ export default function CustomerShopPage() {
                       </div>
                     </div>
                   </section>
+
+                  {(storefrontMarketing?.storefrontPosters?.length ?? 0) > 0 && (
+                    <section
+                      aria-label="Store posters"
+                      className="flex snap-x gap-3 overflow-x-auto pb-1"
+                    >
+                      {storefrontMarketing?.storefrontPosters
+                        ?.filter((poster) => poster.isActive)
+                        .map((poster) => (
+                          <article
+                            key={poster.id}
+                            className="relative h-40 min-w-[min(88vw,560px)] snap-start overflow-hidden rounded-2xl bg-emerald-950 sm:h-48 sm:min-w-[520px]"
+                          >
+                            <img
+                              src={poster.imageUrl}
+                              alt={poster.title}
+                              loading="lazy"
+                              className="absolute inset-0 h-full w-full object-cover"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/25 to-transparent" />
+                            <div className="relative flex h-full max-w-[75%] flex-col justify-end p-4 text-white sm:p-6">
+                              <h2 className="text-xl font-extrabold sm:text-2xl">
+                                {poster.title}
+                              </h2>
+                              {poster.subtitle && (
+                                <p className="mt-1 text-xs font-medium text-white/90 sm:text-sm">
+                                  {poster.subtitle}
+                                </p>
+                              )}
+                            </div>
+                          </article>
+                        ))}
+                    </section>
+                  )}
+
+                  {(storefrontMarketing?.storefrontOffers?.length ?? 0) > 0 && (
+                    <section className="space-y-3">
+                      <div className="flex items-center gap-2">
+                        <Tag className="h-4 w-4 text-[#168447]" />
+                        <h2 className="text-base font-extrabold text-[#202820]">
+                          Offers from {storefrontMarketing?.name || "your store"}
+                        </h2>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {storefrontMarketing?.storefrontOffers
+                          ?.filter((offer) => offer.isActive)
+                          .map((offer) => (
+                            <article
+                              key={offer.id}
+                              className="flex min-h-32 flex-col justify-between rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm"
+                            >
+                              <div>
+                                <h3 className="text-sm font-extrabold text-emerald-950">
+                                  {offer.title}
+                                </h3>
+                                <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                                  {offer.description}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (offer.couponCode) {
+                                    setCartStep(1);
+                                    setSection("cart");
+                                    applyCouponCode(offer.couponCode);
+                                  } else {
+                                    setSection("categories");
+                                  }
+                                }}
+                                className="mt-3 self-start rounded-lg bg-emerald-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-800"
+                              >
+                                {offer.couponCode
+                                  ? `Use ${offer.couponCode}`
+                                  : "Shop offer"}
+                              </button>
+                            </article>
+                          ))}
+                      </div>
+                    </section>
+                  )}
 
                   {/* Shop by Category */}
                   <MotionReveal className="space-y-3">

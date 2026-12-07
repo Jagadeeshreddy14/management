@@ -24,6 +24,10 @@ import {
   getDistanceKm,
   isDeliveryLocationServiceable,
 } from "@/lib/delivery-coverage";
+import {
+  calculateCouponDiscountPaise,
+  getStorefrontCoupons,
+} from "@/lib/storefront-promotions";
 import { getRoleLabel, hasPermission } from "@/lib/rbac";
 import { verifyPaymentProofToken } from "@/lib/server/payments";
 
@@ -1314,17 +1318,29 @@ export function calculateOnlineOrderQuoteInState(
   let discountPaise = 0;
   let appliedCoupon: string | undefined;
 
-  if (cleanCoupon === "PAVAN50") {
-    if (subtotalPaise < 30000) {
-      throw new HttpError(400, "Coupon PAVAN50 requires minimum order of ₹300");
+  if (cleanCoupon) {
+    const business = state.businesses.find(
+      (candidate) => candidate.id === user.businessId
+    );
+    const coupon = getStorefrontCoupons(business).find(
+      (candidate) => candidate.code.toUpperCase() === cleanCoupon
+    );
+    if (!coupon || !coupon.isActive) {
+      throw new HttpError(400, `Coupon "${cleanCoupon}" is invalid or inactive.`);
     }
-    discountPaise = 5000;
-    appliedCoupon = "PAVAN50";
-  } else if (cleanCoupon === "FRESH10") {
-    discountPaise = Math.min(10000, Math.round(subtotalPaise * 0.1));
-    appliedCoupon = "FRESH10";
-  } else if (cleanCoupon) {
-    throw new HttpError(400, `Invalid coupon code "${cleanCoupon}". Try PAVAN50 or FRESH10.`);
+
+    const calculatedDiscount = calculateCouponDiscountPaise(
+      coupon,
+      subtotalPaise
+    );
+    if (calculatedDiscount === null) {
+      throw new HttpError(
+        400,
+        `Coupon ${coupon.code} requires a minimum order of ₹${(coupon.minOrderAmountPaise / 100).toFixed(2)}`
+      );
+    }
+    discountPaise = calculatedDiscount;
+    appliedCoupon = coupon.code;
   }
 
   const netSubtotalPaise = Math.max(0, subtotalPaise - discountPaise);
