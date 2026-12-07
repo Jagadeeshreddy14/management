@@ -545,6 +545,12 @@ export interface DeliveryOrder {
   deliveryOtp: string;
   otpVerified: boolean;
   status: DeliveryOrderStatus;
+  customerRating?: {
+    orderRating: number;
+    deliveryPersonRating?: number;
+    feedback?: string;
+    ratedAt: string;
+  };
   deliveryPersonId?: string;
   deliveryPersonName?: string;
   deliveryPersonPhone?: string;

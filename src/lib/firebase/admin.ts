@@ -12,9 +12,22 @@ export function isFirebaseAdminConfigured(): boolean {
   );
 }
 
-let adminApp: App | null = null;
-let adminDb: Firestore | null = null;
-let adminAuth: Auth | null = null;
+type FirebaseAdminCache = {
+  app: App | null;
+  db: Firestore | null;
+  auth: Auth | null;
+};
+
+const globalForFirebaseAdmin = globalThis as typeof globalThis & {
+  __kiranaFirebaseAdmin?: FirebaseAdminCache;
+};
+const cache =
+  globalForFirebaseAdmin.__kiranaFirebaseAdmin ??
+  (globalForFirebaseAdmin.__kiranaFirebaseAdmin = {
+    app: null,
+    db: null,
+    auth: null,
+  });
 
 export function getFirebaseAdmin(): {
   app: App;
@@ -23,27 +36,46 @@ export function getFirebaseAdmin(): {
 } | null {
   if (!isFirebaseAdminConfigured()) return null;
 
-  if (!adminApp) {
+  let app = cache.app;
+  if (!app) {
     const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
-    adminApp =
-      getApps().length > 0
-        ? getApps()[0]
-        : initializeApp({
-            storageBucket:
-              process.env.FIREBASE_STORAGE_BUCKET?.trim() ||
-              process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET?.trim(),
-            credential: cert({
-              projectId: process.env.FIREBASE_PROJECT_ID!,
-              clientEmail: process.env.FIREBASE_CLIENT_EMAIL!,
-              privateKey: privateKey!,
-            }),
-          });
+    app =
+      getApps().find((app) => app.name === "[DEFAULT]") ??
+      initializeApp({
+        storageBucket:
+          process.env.FIREBASE_STORAGE_BUCKET?.trim() ||
+          process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET?.trim(),
+        credential: cert({
+          projectId: process.env.FIREBASE_PROJECT_ID!,
+          clientEmail: process.env.FIREBASE_CLIENT_EMAIL!,
+          privateKey: privateKey!,
+        }),
+      });
+    cache.app = app;
   }
-  if (!adminDb) {
-    adminDb = getFirestore(adminApp);
-    adminDb.settings({ ignoreUndefinedProperties: true });
-  }
-  if (!adminAuth) adminAuth = getAuth(adminApp);
 
-  return { app: adminApp, db: adminDb, auth: adminAuth };
+  let db = cache.db;
+  if (!db) {
+    db = getFirestore(app);
+    try {
+      db.settings({ ignoreUndefinedProperties: true });
+    } catch (error) {
+      // Hot reload can reuse an Admin Firestore instance after its settings were applied.
+      if (
+        !(error instanceof Error) ||
+        !error.message.includes("Firestore has already been initialized")
+      ) {
+        throw error;
+      }
+    }
+    cache.db = db;
+  }
+
+  let auth = cache.auth;
+  if (!auth) {
+    auth = getAuth(app);
+    cache.auth = auth;
+  }
+
+  return { app, db, auth };
 }

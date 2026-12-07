@@ -30,10 +30,12 @@ import {
   Pause,
   Play,
   SkipForward,
+  Star,
   Trash2,
   Truck,
   Save,
   ShieldCheck,
+  ChevronLeft,
   ChevronRight,
   ChevronDown,
   Clock,
@@ -43,6 +45,7 @@ import {
   Download,
   PhoneCall,
   Gift,
+  MoreVertical,
 } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
 import { formatINR } from "@/lib/money";
@@ -143,6 +146,17 @@ export default function CustomerShopPage() {
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
   const [appInstalled, setAppInstalled] = useState(false);
   const [orders, setOrders] = useState<DeliveryOrder[]>([]);
+  const [ratingDrafts, setRatingDrafts] = useState<
+    Record<
+      string,
+      { orderRating: number; deliveryPersonRating: number; feedback: string }
+    >
+  >({});
+  const [savingRatingOrderId, setSavingRatingOrderId] = useState<string | null>(null);
+  const [expandedRatingOrderId, setExpandedRatingOrderId] = useState<string | null>(
+    null
+  );
+  const [openOrderMenuId, setOpenOrderMenuId] = useState<string | null>(null);
   const [orderFilter, setOrderFilter] = useState<
     "all" | "active" | "delivered" | "cancelled"
   >("all");
@@ -213,14 +227,36 @@ export default function CustomerShopPage() {
   const [errorMsg, setErrorMsg] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [cartFeedback, setCartFeedback] = useState("");
+  const [toastMessage, setToastMessage] = useState("");
   const desktopSearchRef = useRef<HTMLInputElement>(null);
   const heroRef = useRef<HTMLElement | null>(null);
   const previousCartCountRef = useRef(0);
   const cartBumpTimerRef = useRef<number | null>(null);
   const cartFeedbackTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const lastToastRef = useRef<{ message: string; timestamp: number } | null>(null);
   const autoLocationRequestRef = useRef(false);
   const deliveryAddressInitializedRef = useRef(false);
   const restoredCartUserRef = useRef<string | null>(null);
+
+  const showToast = (toast: string) => {
+    const now = Date.now();
+    if (
+      lastToastRef.current?.message === toast &&
+      now - lastToastRef.current.timestamp < 10000
+    ) {
+      return;
+    }
+    lastToastRef.current = { message: toast, timestamp: now };
+    setToastMessage(toast);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage("");
+      toastTimerRef.current = null;
+    }, 5000);
+  };
 
   useEffect(() => {
     if (user?.name) setProfileName(user.name);
@@ -279,8 +315,7 @@ export default function CustomerShopPage() {
           setActiveStoreId(p.storeId);
         }
       } else {
-        const errData = await prodRes.json().catch(() => ({}));
-        setErrorMsg(errData.error || "Unable to load store products.");
+        showToast("Unable to load the store right now. Please try again.");
       }
       setLoading(false);
       const [ordRes, accRes] = await customerDataPromise;
@@ -318,7 +353,7 @@ export default function CustomerShopPage() {
         }
       }
     } catch {
-      setErrorMsg("Network error while loading the store. Please try again.");
+      showToast("Unable to load the store right now. Please try again.");
     } finally {
       setLoading(false);
       setAccountLoading(false);
@@ -401,6 +436,9 @@ export default function CustomerShopPage() {
     () => () => {
       if (cartFeedbackTimerRef.current !== null) {
         window.clearTimeout(cartFeedbackTimerRef.current);
+      }
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
       }
     },
     []
@@ -999,6 +1037,81 @@ export default function CustomerShopPage() {
     if (res.ok) {
       setMessage("Order cancelled and stock restored.");
       await loadAll();
+    }
+  };
+
+  const getOrderRatingDraft = (order: DeliveryOrder) =>
+    ratingDrafts[order.id] ?? {
+      orderRating: order.customerRating?.orderRating ?? 0,
+      deliveryPersonRating: order.customerRating?.deliveryPersonRating ?? 0,
+      feedback: order.customerRating?.feedback ?? "",
+    };
+
+  const updateOrderRatingDraft = (
+    order: DeliveryOrder,
+    updates: Partial<{
+      orderRating: number;
+      deliveryPersonRating: number;
+      feedback: string;
+    }>
+  ) =>
+    setRatingDrafts((current) => ({
+      ...current,
+      [order.id]: {
+        ...(current[order.id] ?? {
+          orderRating: order.customerRating?.orderRating ?? 0,
+          deliveryPersonRating:
+            order.customerRating?.deliveryPersonRating ?? 0,
+          feedback: order.customerRating?.feedback ?? "",
+        }),
+        ...updates,
+      },
+    }));
+
+  const handleSubmitOrderRating = async (order: DeliveryOrder) => {
+    const draft = getOrderRatingDraft(order);
+    if (
+      draft.orderRating < 1 ||
+      (order.deliveryPersonId && draft.deliveryPersonRating < 1)
+    ) {
+      setErrorMsg("Please rate your order and delivery person before submitting.");
+      return;
+    }
+
+    setSavingRatingOrderId(order.id);
+    setErrorMsg("");
+    setMessage("");
+    try {
+      const res = await fetch("/api/storefront/orders", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "rate",
+          orderId: order.id,
+          orderRating: draft.orderRating,
+          deliveryPersonRating: order.deliveryPersonId
+            ? draft.deliveryPersonRating
+            : undefined,
+          feedback: draft.feedback,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(data.error || "Could not save your rating. Please try again.");
+        return;
+      }
+      setOrders((current) =>
+        current.map((item) =>
+          item.id === order.id
+            ? { ...item, customerRating: data.customerRating }
+            : item
+        )
+      );
+      setMessage("Thanks for rating your order and delivery person.");
+    } catch {
+      setErrorMsg("Network error while saving your rating. Please try again.");
+    } finally {
+      setSavingRatingOrderId(null);
     }
   };
 
@@ -1851,6 +1964,23 @@ export default function CustomerShopPage() {
         key={section === "account" ? `${section}:${accountTab}` : section}
         className="kp-page-enter mx-auto w-full max-w-[1440px] px-3 py-4 sm:px-5"
       >
+        {toastMessage && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed right-4 bottom-4 z-[100] flex max-w-sm items-center gap-3 rounded-xl border border-amber-200 bg-white px-4 py-3 text-sm font-semibold text-[#202820] shadow-xl"
+          >
+            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-500" />
+            <span>{toastMessage}</span>
+            <button
+              type="button"
+              onClick={() => setToastMessage("")}
+              aria-label="Dismiss notification"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
         {message && (
           <div className="mb-4 flex items-center justify-between rounded-[12px] border border-[#168447]/30 bg-white px-4 py-2.5 text-xs font-semibold text-[#168447]">
             <span>{message}</span>
@@ -2616,6 +2746,138 @@ export default function CustomerShopPage() {
                       )}
                     </div>
                   </div>
+
+                  {ord.status === "delivered" && (
+                    <div className="space-y-3 rounded-xl border border-amber-100 bg-amber-50/60 p-4">
+                      <div>
+                        <h3 className="text-sm font-extrabold text-[#202820]">
+                          Rate your delivery
+                        </h3>
+                        <p className="mt-0.5 text-xs text-slate-600">
+                          Share your experience with this order
+                          {ord.deliveryPersonName
+                            ? ` and ${ord.deliveryPersonName}`
+                            : ""}
+                          .
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-x-8 gap-y-3">
+                        <div>
+                          <div className="mb-1 text-xs font-bold text-[#202820]">
+                            Order
+                          </div>
+                          <div className="flex gap-1">
+                            {Array.from({ length: 5 }, (_, index) => {
+                              const rating = index + 1;
+                              const selected =
+                                rating <= getOrderRatingDraft(ord).orderRating;
+                              return (
+                                <button
+                                  key={rating}
+                                  type="button"
+                                  aria-label={`Rate order ${rating} out of 5 stars`}
+                                  aria-pressed={selected}
+                                  onClick={() =>
+                                    updateOrderRatingDraft(ord, {
+                                      orderRating: rating,
+                                    })
+                                  }
+                                  className="rounded p-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500"
+                                >
+                                  <Star
+                                    className={`h-6 w-6 ${
+                                      selected
+                                        ? "fill-amber-400 text-amber-400"
+                                        : "text-slate-300"
+                                    }`}
+                                  />
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        {ord.deliveryPersonId && (
+                          <div>
+                            <div className="mb-1 text-xs font-bold text-[#202820]">
+                              Delivery person
+                            </div>
+                            <div className="flex gap-1">
+                              {Array.from({ length: 5 }, (_, index) => {
+                                const rating = index + 1;
+                                const selected =
+                                  rating <=
+                                  getOrderRatingDraft(ord).deliveryPersonRating;
+                                return (
+                                  <button
+                                    key={rating}
+                                    type="button"
+                                    aria-label={`Rate delivery person ${rating} out of 5 stars`}
+                                    aria-pressed={selected}
+                                    onClick={() =>
+                                      updateOrderRatingDraft(ord, {
+                                        deliveryPersonRating: rating,
+                                      })
+                                    }
+                                    className="rounded p-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500"
+                                  >
+                                    <Star
+                                      className={`h-6 w-6 ${
+                                        selected
+                                          ? "fill-amber-400 text-amber-400"
+                                          : "text-slate-300"
+                                      }`}
+                                    />
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                      <textarea
+                        value={getOrderRatingDraft(ord).feedback}
+                        onChange={(event) =>
+                          updateOrderRatingDraft(ord, {
+                            feedback: event.target.value,
+                          })
+                        }
+                        maxLength={300}
+                        rows={2}
+                        placeholder="Optional feedback (up to 300 characters)"
+                        aria-label="Optional order feedback"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-[#202820] outline-none focus:border-[#168447]"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {ord.customerRating && (
+                          <span className="text-[11px] font-semibold text-slate-600">
+                            Last rated{" "}
+                            {new Date(ord.customerRating.ratedAt).toLocaleDateString(
+                              "en-IN"
+                            )}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          disabled={
+                            savingRatingOrderId === ord.id ||
+                            getOrderRatingDraft(ord).orderRating < 1 ||
+                            Boolean(
+                              ord.deliveryPersonId &&
+                                getOrderRatingDraft(ord).deliveryPersonRating < 1
+                            )
+                          }
+                          onClick={() => handleSubmitOrderRating(ord)}
+                          className="rounded-lg bg-[#168447] px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {savingRatingOrderId === ord.id
+                            ? "Saving rating..."
+                            : ord.customerRating
+                              ? "Update rating"
+                              : "Submit rating"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))
             )}

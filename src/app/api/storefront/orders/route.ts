@@ -48,6 +48,14 @@ const placeOrderSchema = z.object({
     .min(1),
 });
 
+const rateOrderSchema = z.object({
+  action: z.literal("rate"),
+  orderId: z.string().min(1),
+  orderRating: z.number().int().min(1).max(5),
+  deliveryPersonRating: z.number().int().min(1).max(5).optional(),
+  feedback: z.string().max(300).optional(),
+});
+
 export async function GET() {
   try {
     const state = await getDatabaseState();
@@ -170,6 +178,22 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
+    if (body?.action === "rate") {
+      const parsed = rateOrderSchema.parse(body);
+      const order = await mutateDatabaseState(async (state) => {
+        const user = assertAuthorized(
+          await getCurrentUserFromSession(state),
+          "storefront:order"
+        );
+        return updateDeliveryOrderInState(state, user, parsed);
+      });
+
+      return NextResponse.json({
+        orderId: order.id,
+        customerRating: order.customerRating,
+      });
+    }
+
     const orderId = String(body?.orderId || "");
     const reason = typeof body?.reason === "string" ? body.reason : "Cancelled by customer";
 

@@ -2195,13 +2195,17 @@ export function updateDeliveryOrderInState(
       | "arrived"
       | "deliver"
       | "fail"
-      | "cancel";
+      | "cancel"
+      | "rate";
     deliveryPersonId?: string;
     nextStatus?: DeliveryOrderStatus;
     otp?: string;
     collectedMethod?: "cash" | "upi";
     reason?: string;
     pickupProofImages?: string[];
+    orderRating?: number;
+    deliveryPersonRating?: number;
+    feedback?: string;
   }
 ): DeliveryOrder {
   const order = state.deliveryOrders.find(
@@ -2210,6 +2214,43 @@ export function updateDeliveryOrderInState(
   if (!order) throw new HttpError(404, "Delivery order not found");
 
   const now = new Date().toISOString();
+
+  if (input.action === "rate") {
+    if (user.role !== "customer" || order.customerId !== user.id) {
+      throw new HttpError(403, "Only the customer who placed this order can rate it");
+    }
+    if (order.status !== "delivered") {
+      throw new HttpError(400, "You can rate an order after it is delivered");
+    }
+    const orderRating = input.orderRating;
+    if (
+      typeof orderRating !== "number" ||
+      !Number.isInteger(orderRating) ||
+      orderRating < 1 ||
+      orderRating > 5
+    ) {
+      throw new HttpError(400, "Choose an order rating from 1 to 5 stars");
+    }
+    if (
+      input.deliveryPersonRating !== undefined &&
+      (!Number.isInteger(input.deliveryPersonRating) ||
+        input.deliveryPersonRating < 1 ||
+        input.deliveryPersonRating > 5)
+    ) {
+      throw new HttpError(400, "Choose a delivery person rating from 1 to 5 stars");
+    }
+    if (input.deliveryPersonRating !== undefined && !order.deliveryPersonId) {
+      throw new HttpError(400, "This order has no assigned delivery person to rate");
+    }
+    order.customerRating = {
+      orderRating,
+      deliveryPersonRating: input.deliveryPersonRating,
+      feedback: input.feedback?.trim() || undefined,
+      ratedAt: now,
+    };
+    order.updatedAt = now;
+    return order;
+  }
 
   if (input.action === "assign") {
     if (!hasPermission(user.role, "delivery:assign")) {

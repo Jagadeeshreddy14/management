@@ -817,6 +817,16 @@ describe("KiranaPro RBAC & Account Security", () => {
     assert.equal(order.status, "placed");
     assert.equal(order.deliveryOtp, "");
     assert.equal(order.deliveryZipcode, "560099");
+    assert.throws(
+      () =>
+        updateDeliveryOrderInState(state, customer, {
+          orderId: order.id,
+          action: "rate",
+          orderRating: 5,
+          deliveryPersonRating: 4,
+        }),
+      /after it is delivered/
+    );
 
     const manager = toSafeUser(state.users.find((u) => u.id === "usr_manager_1")!);
     assert.throws(
@@ -872,6 +882,25 @@ describe("KiranaPro RBAC & Account Security", () => {
     assert.equal(delivered.status, "delivered");
     assert.equal(delivered.otpVerified, false);
     assert.equal(delivered.paymentCollected, true);
+    const rated = updateDeliveryOrderInState(state, customer, {
+      orderId: order.id,
+      action: "rate",
+      orderRating: 5,
+      deliveryPersonRating: 4,
+      feedback: "  Great delivery  ",
+    });
+    assert.equal(rated.customerRating?.orderRating, 5);
+    assert.equal(rated.customerRating?.deliveryPersonRating, 4);
+    assert.equal(rated.customerRating?.feedback, "Great delivery");
+    assert.throws(
+      () =>
+        updateDeliveryOrderInState(state, owner, {
+          orderId: order.id,
+          action: "rate",
+          orderRating: 5,
+        }),
+      /Only the customer who placed this order/
+    );
     assert.equal(
       decodeURIComponent(buildCustomerWhatsAppAlertUrl(delivered)).includes(
         "Delivery OTP"

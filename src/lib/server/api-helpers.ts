@@ -36,8 +36,20 @@ export function handleApiError(err: unknown): NextResponse {
       { status: 400 }
     );
   }
-  const message = err instanceof Error ? err.message : "Internal server error";
-  return NextResponse.json({ error: message }, { status: 500 });
+  if (
+    err instanceof Error &&
+    err.message.includes("Firestore has already been initialized")
+  ) {
+    return NextResponse.json(
+      { error: "Store data is temporarily unavailable. Please try again." },
+      { status: 503 }
+    );
+  }
+  console.error("Unhandled API error", err);
+  return NextResponse.json(
+    { error: "The request could not be completed. Please try again." },
+    { status: 500 }
+  );
 }
 
 export function resolveStoreIdForUser(
