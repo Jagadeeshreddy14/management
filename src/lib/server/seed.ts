@@ -108,7 +108,6 @@ export function createSeedDatabaseState(): DatabaseState {
         baseDeliveryFeePaise: 2000,
         perKmFeePaise: 200,
         freeDeliveryAbovePaise: 50000,
-        estimatedDeliveryMinutes: 30,
       },
       restrictDeliveryToZipcodes: true,
       serviceableZipcodes: [
@@ -142,7 +141,6 @@ export function createSeedDatabaseState(): DatabaseState {
         baseDeliveryFeePaise: 2000,
         perKmFeePaise: 200,
         freeDeliveryAbovePaise: 50000,
-        estimatedDeliveryMinutes: 30,
       },
       restrictDeliveryToZipcodes: true,
       serviceableZipcodes: [

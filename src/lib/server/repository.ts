@@ -64,15 +64,7 @@ function ensureStateMigrated(state: DatabaseState): DatabaseState {
         baseDeliveryFeePaise: 2000,
         perKmFeePaise: 200,
         freeDeliveryAbovePaise: 50000,
-        estimatedDeliveryMinutes: 30,
       };
-    }
-    if (
-      !Number.isInteger(store.deliverySettings.estimatedDeliveryMinutes) ||
-      store.deliverySettings.estimatedDeliveryMinutes! < 1 ||
-      store.deliverySettings.estimatedDeliveryMinutes! > 240
-    ) {
-      store.deliverySettings.estimatedDeliveryMinutes = 30;
     }
   }
 

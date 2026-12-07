@@ -1037,7 +1037,6 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
     });
     assert.equal(created.code, "PT003");
     assert.equal(created.deliverySettings.radiusKm, 30);
-    assert.equal(created.deliverySettings.estimatedDeliveryMinutes, 30);
 
     // Every central product gets an isolated zero-stock row for PT003
     const pt003InvCount = state.inventory.filter((i) => i.storeId === created.id).length;
@@ -1058,10 +1057,8 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
       baseDeliveryFeePaise: 2000,
       perKmFeePaise: 200,
       freeDeliveryAbovePaise: 79900,
-      estimatedDeliveryMinutes: 35,
     });
     assert.equal(updatedFees.deliverySettings.radiusKm, 28);
-    assert.equal(updatedFees.deliverySettings.estimatedDeliveryMinutes, 35);
 
     // Pausing orders blocks storefront checkout for that store
     toggleStoreBranchStatusInState(state, owner, "store_indiranagar", {

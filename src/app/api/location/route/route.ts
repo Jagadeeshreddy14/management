@@ -38,6 +38,7 @@ export async function GET(req: NextRequest) {
   const fromLon = Number(req.nextUrl.searchParams.get("fromLon"));
   const toLat = Number(req.nextUrl.searchParams.get("toLat"));
   const toLon = Number(req.nextUrl.searchParams.get("toLon"));
+  const estimateOnly = req.nextUrl.searchParams.get("estimateOnly") === "1";
 
   if (
     !Number.isFinite(fromLat) ||
@@ -52,7 +53,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const url = `https://router.project-osrm.org/route/v1/driving/${fromLon},${fromLat};${toLon},${toLat}?overview=full&geometries=geojson&steps=true`;
+    const url = `https://router.project-osrm.org/route/v1/driving/${fromLon},${fromLat};${toLon},${toLat}?overview=${estimateOnly ? "false" : "full"}&geometries=geojson&steps=${estimateOnly ? "false" : "true"}`;
     const res = await fetch(url, {
       headers: { "User-Agent": "KiranaPro-ERP/1.0" },
       signal: AbortSignal.timeout(5000),
@@ -77,6 +78,13 @@ export async function GET(req: NextRequest) {
       };
 
       const route = data.routes?.[0];
+      if (route && estimateOnly) {
+        return NextResponse.json({
+          source: "osrm",
+          distanceMeters: Math.round(route.distance),
+          durationSeconds: Math.round(route.duration),
+        });
+      }
       if (route && route.geometry?.coordinates?.length) {
         const coordinates: [number, number][] = route.geometry.coordinates.map(
           ([lon, lat]) => [lat, lon]
@@ -104,6 +112,13 @@ export async function GET(req: NextRequest) {
 
   const dist = Math.max(120, Math.round(haversineMeters(fromLat, fromLon, toLat, toLon)));
   const estDuration = Math.max(120, Math.round((dist / 1000 / 22) * 3600)); // ~22 km/h city speed
+  if (estimateOnly) {
+    return NextResponse.json({
+      source: "fallback",
+      distanceMeters: dist,
+      durationSeconds: estDuration,
+    });
+  }
   return NextResponse.json({
     source: "fallback",
     distanceMeters: dist,

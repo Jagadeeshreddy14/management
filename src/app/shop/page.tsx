@@ -174,6 +174,10 @@ export default function CustomerShopPage() {
     latitude: number;
     longitude: number;
   } | null>(null);
+  const [routeEtaMinutes, setRouteEtaMinutes] = useState<number | null>(null);
+  const [routeEtaStatus, setRouteEtaStatus] = useState<
+    "location" | "loading" | "ready" | "unavailable"
+  >("location");
   const [deliveryInstructions, setDeliveryInstructions] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<
     "cod" | "upi_on_delivery" | "prepaid_online"
@@ -442,6 +446,66 @@ export default function CustomerShopPage() {
     [branches, activeStoreId]
   );
 
+  useEffect(() => {
+    if (!customerLocation) {
+      setRouteEtaMinutes(null);
+      setRouteEtaStatus("location");
+      return;
+    }
+    if (
+      !currentBranch ||
+      currentBranch.latitude === undefined ||
+      currentBranch.longitude === undefined
+    ) {
+      setRouteEtaMinutes(null);
+      setRouteEtaStatus("unavailable");
+      return;
+    }
+
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      fromLat: String(currentBranch.latitude),
+      fromLon: String(currentBranch.longitude),
+      toLat: String(customerLocation.latitude),
+      toLon: String(customerLocation.longitude),
+      estimateOnly: "1",
+    });
+
+    setRouteEtaMinutes(null);
+    setRouteEtaStatus("loading");
+    fetch(`/api/location/route?${params}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Could not calculate route estimate");
+        const data = (await response.json()) as {
+          durationSeconds?: number;
+        };
+        if (
+          typeof data.durationSeconds !== "number" ||
+          !Number.isFinite(data.durationSeconds) ||
+          data.durationSeconds < 0
+        ) {
+          throw new Error("Route estimate response was invalid");
+        }
+        setRouteEtaMinutes(Math.max(1, Math.round(data.durationSeconds / 60)));
+        setRouteEtaStatus("ready");
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setRouteEtaMinutes(null);
+        setRouteEtaStatus("unavailable");
+      });
+
+    return () => controller.abort();
+  }, [
+    currentBranch?.latitude,
+    currentBranch?.longitude,
+    customerLocation?.latitude,
+    customerLocation?.longitude,
+  ]);
+
   const customerDistanceKm = useMemo(
     () =>
       currentBranch
@@ -462,8 +526,14 @@ export default function CustomerShopPage() {
   const deliveryRadiusKm = getDeliveryRadiusKm(
     currentBranch?.deliverySettings?.radiusKm
   );
-  const estimatedDeliveryMinutes =
-    currentBranch?.deliverySettings?.estimatedDeliveryMinutes ?? 30;
+  const deliveryEtaLabel =
+    routeEtaStatus === "ready" && routeEtaMinutes !== null
+      ? `~${routeEtaMinutes} min`
+      : routeEtaStatus === "loading"
+      ? "Calculating…"
+      : routeEtaStatus === "unavailable"
+      ? "ETA unavailable"
+      : "Set location for ETA";
   const isLocationServiceable =
     customerDistanceKm !== null && customerDistanceKm <= deliveryRadiusKm;
 
@@ -1529,7 +1599,7 @@ export default function CustomerShopPage() {
                 <span className="flex min-w-0 max-w-[220px] flex-col gap-0.5">
                   <span className="flex items-center gap-1.5 text-xl font-black leading-tight tracking-tight sm:text-2xl">
                     <Clock className="h-5 w-5 shrink-0 text-amber-300" />
-                    ~{estimatedDeliveryMinutes} min
+                    {deliveryEtaLabel}
                   </span>
                   <span className="flex min-w-0 items-center gap-1 text-[10px] font-medium text-white/80">
                     <MapPin className="h-3 w-3 shrink-0" />
@@ -1752,7 +1822,7 @@ export default function CustomerShopPage() {
               <span className="min-w-0 flex-1 text-left leading-tight">
                 <span className="flex items-center gap-1.5 text-xl font-black tracking-tight text-[#173b2b] sm:text-2xl">
                   <Clock className="h-5 w-5 shrink-0 text-amber-500" />
-                  ~{estimatedDeliveryMinutes} min
+                  {deliveryEtaLabel}
                 </span>
                 <span className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] font-medium text-slate-600">
                   <MapPin className="h-3 w-3 shrink-0 text-[#168447]" />

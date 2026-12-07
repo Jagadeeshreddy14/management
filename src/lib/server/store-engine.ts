@@ -219,7 +219,6 @@ export function registerUserAccount(
         baseDeliveryFeePaise: 2000,
         perKmFeePaise: 200,
         freeDeliveryAbovePaise: 50000,
-        estimatedDeliveryMinutes: 30,
       },
       restrictDeliveryToZipcodes: true,
       serviceableZipcodes: [
@@ -1678,7 +1677,6 @@ export function createStoreBranchInState(
       baseDeliveryFeePaise: number;
       perKmFeePaise: number;
       freeDeliveryAbovePaise: number;
-      estimatedDeliveryMinutes?: number;
     };
   }
 ): StoreBranch {
@@ -1717,20 +1715,13 @@ export function createStoreBranchInState(
     isActive: true,
     acceptsOrders: accepts,
     onlineOrderingEnabled: accepts,
-    deliverySettings: input.deliverySettings
-      ? {
-          ...input.deliverySettings,
-          estimatedDeliveryMinutes:
-            input.deliverySettings.estimatedDeliveryMinutes ?? 30,
-        }
-      : {
-          radiusKm: 20,
-          minOrderAmountPaise: 19900,
-          baseDeliveryFeePaise: 2000,
-          perKmFeePaise: 200,
-          freeDeliveryAbovePaise: 50000,
-          estimatedDeliveryMinutes: 30,
-        },
+    deliverySettings: input.deliverySettings ?? {
+      radiusKm: 20,
+      minOrderAmountPaise: 19900,
+      baseDeliveryFeePaise: 2000,
+      perKmFeePaise: 200,
+      freeDeliveryAbovePaise: 50000,
+    },
     restrictDeliveryToZipcodes: false,
     serviceableZipcodes: [],
     createdAt: now,
@@ -1951,7 +1942,6 @@ export function updateStoreDeliverySettingsInState(
     baseDeliveryFeePaise: number;
     perKmFeePaise: number;
     freeDeliveryAbovePaise: number;
-    estimatedDeliveryMinutes?: number;
   }
 ): StoreBranch {
   if (!hasPermission(user.role, "settings:manage")) {
@@ -1962,13 +1952,7 @@ export function updateStoreDeliverySettingsInState(
   );
   if (!branch) throw new HttpError(404, "Store branch not found");
 
-  branch.deliverySettings = {
-    ...settings,
-    estimatedDeliveryMinutes:
-      settings.estimatedDeliveryMinutes ??
-      branch.deliverySettings?.estimatedDeliveryMinutes ??
-      30,
-  };
+  branch.deliverySettings = { ...settings };
   branch.updatedAt = new Date().toISOString();
 
   appendAudit(state, {

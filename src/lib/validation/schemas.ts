@@ -178,7 +178,6 @@ export const storeDeliverySettingsSchema = z.object({
   baseDeliveryFeePaise: z.number().int().min(0),
   perKmFeePaise: z.number().int().min(0),
   freeDeliveryAbovePaise: z.number().int().min(0),
-  estimatedDeliveryMinutes: z.number().int().min(1).max(240).optional(),
 });
 
 export const branchSchema = z.object({
