@@ -8,6 +8,7 @@ import {
   handleApiError,
   resolveStoreIdForUser,
 } from "@/lib/server/api-helpers";
+import { getApplicationOrigin } from "@/lib/server/application-origin";
 import { calculateOnlineOrderQuoteInState } from "@/lib/server/store-engine";
 import {
   buildUpiPaymentUri,
@@ -160,7 +161,10 @@ export async function POST(req: NextRequest) {
         userId: user.id,
         amountPaise,
       });
-      const returnUrl = new URL("/payments/phonepe/return", req.url);
+      const returnUrl = new URL(
+        "/payments/phonepe/return",
+        getApplicationOrigin(req.nextUrl.origin)
+      );
       returnUrl.searchParams.set("merchantOrderId", merchantOrderId);
 
       try {

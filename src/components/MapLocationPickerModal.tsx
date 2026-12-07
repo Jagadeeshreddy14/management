@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   AlertTriangle,
 } from "lucide-react";
-import type LType from "leaflet";
 import {
   getDeliveryRadiusKm,
   getDistanceKm,
@@ -18,12 +17,10 @@ import {
 
 interface SearchResult {
   displayName: string;
-  latitude?: number;
-  longitude?: number;
   zipcode: string;
   areaName: string;
   placeType: string;
-  googlePrediction?: google.maps.places.PlacePrediction;
+  googlePrediction: google.maps.places.PlacePrediction;
 }
 
 type GoogleMapsLoader = typeof import("@googlemaps/js-api-loader");
@@ -118,8 +115,8 @@ export function MapLocationPickerModal({
       ? storeLongitude!
       : 78.9629;
   const mapContainerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<LType.Map | google.maps.Map | null>(null);
-  const markerRef = useRef<LType.Marker | google.maps.Marker | null>(null);
+  const mapRef = useRef<google.maps.Map | null>(null);
+  const markerRef = useRef<google.maps.Marker | null>(null);
   const googleMapListenersRef = useRef<google.maps.MapsEventListener[]>([]);
   const reverseLookupRef = useRef(0);
   const searchRequestRef = useRef(0);
@@ -141,7 +138,7 @@ export function MapLocationPickerModal({
   const [statusNote, setStatusNote] = useState(
     googleMapsApiKey
       ? "Click anywhere on the map or drag the pin to set your exact delivery spot."
-      : "Google Maps needs an API key; using the free map until it is configured."
+      : "Google Maps requires NEXT_PUBLIC_GOOGLE_MAPS_API_KEY in the deployment build environment."
   );
 
   const resolveCoords = async (nextLat: number, nextLon: number) => {
@@ -177,100 +174,49 @@ export function MapLocationPickerModal({
 
     const initMap = async () => {
       if (!mapContainerRef.current) return;
-
-      if (googleMapsApiKey) {
-        const { Map, Marker } = await loadGoogleMapsLibraries(googleMapsApiKey);
-        if (cancelled || !mapContainerRef.current) return;
-
-        const map = new Map(mapContainerRef.current, {
-          center: { lat: mapLat, lng: mapLon },
-          zoom: hasInitialLocation || hasStoreLocation ? 15 : 5,
-          mapTypeControl: false,
-          streetViewControl: false,
-          fullscreenControl: false,
-        });
-        const marker = new Marker({
-          map,
-          position: { lat: mapLat, lng: mapLon },
-          draggable: true,
-        });
-
-        googleMapListenersRef.current = [
-          marker.addListener("dragend", () => {
-            const position = marker.getPosition();
-            if (position) resolveCoords(position.lat(), position.lng());
-          }),
-          map.addListener("click", (event: google.maps.MapMouseEvent) => {
-            if (!event.latLng) return;
-            marker.setPosition(event.latLng);
-            resolveCoords(event.latLng.lat(), event.latLng.lng());
-          }),
-        ];
-
-        mapRef.current = map;
-        markerRef.current = marker;
+      if (!googleMapsApiKey) {
+        setStatusNote(
+          "Google Maps is not configured. Add NEXT_PUBLIC_GOOGLE_MAPS_API_KEY to the deployment and rebuild."
+        );
         return;
       }
 
-      const [{ default: L }, { maplibreGL }, { setWorkerUrl }] = await Promise.all([
-        import("leaflet"),
-        import("@maplibre/maplibre-gl-leaflet"),
-        import("maplibre-gl"),
-      ]);
+      const { Map, Marker } = await loadGoogleMapsLibraries(googleMapsApiKey);
       if (cancelled || !mapContainerRef.current) return;
 
-      setWorkerUrl(
-        new URL("maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).toString()
-      );
-
-      const map = L.map(mapContainerRef.current, {
-        center: [mapLat, mapLon],
+      const map = new Map(mapContainerRef.current, {
+        center: { lat: mapLat, lng: mapLon },
         zoom: hasInitialLocation || hasStoreLocation ? 15 : 5,
-        minZoom: 1,
+        mapTypeControl: false,
+        streetViewControl: false,
+        fullscreenControl: false,
       });
-
-      maplibreGL({
-        style: "https://tiles.openfreemap.org/styles/liberty",
-      }).addTo(map);
-      map.attributionControl?.addAttribution(
-        '<a href="https://openfreemap.org">OpenFreeMap</a>'
-      );
-
-      const pinIcon = L.divIcon({
-        className: "kiranapro-map-pin",
-        html: `<div style="width:30px;height:30px;border-radius:9999px 9999px 9999px 0;background:#168447;border:3px solid #ffffff;transform:rotate(-45deg);box-shadow:0 4px 10px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;"><div style="width:8px;height:8px;border-radius:9999px;background:#ffffff;transform:rotate(45deg);"></div></div>`,
-        iconSize: [30, 30],
-        iconAnchor: [15, 30],
-      });
-
-      const marker = L.marker([mapLat, mapLon], {
+      const marker = new Marker({
+        map,
+        position: { lat: mapLat, lng: mapLon },
         draggable: true,
-        icon: pinIcon,
-      }).addTo(map);
-
-      marker.on("dragend", () => {
-        const pos = marker.getLatLng();
-        resolveCoords(pos.lat, pos.lng);
       });
 
-      map.on("click", (ev: LType.LeafletMouseEvent) => {
-        marker.setLatLng(ev.latlng);
-        resolveCoords(ev.latlng.lat, ev.latlng.lng);
-      });
-
+      googleMapListenersRef.current = [
+        marker.addListener("dragend", () => {
+          const position = marker.getPosition();
+          if (position) resolveCoords(position.lat(), position.lng());
+        }),
+        map.addListener("click", (event: google.maps.MapMouseEvent) => {
+          if (!event.latLng) return;
+          marker.setPosition(event.latLng);
+          resolveCoords(event.latLng.lat(), event.latLng.lng());
+        }),
+      ];
       mapRef.current = map;
       markerRef.current = marker;
-
-      setTimeout(() => map.invalidateSize(), 150);
     };
 
     void initMap().catch((error: unknown) => {
       if (cancelled) return;
       console.error("Failed to initialize the delivery map", error);
       setStatusNote(
-        googleMapsApiKey
-          ? "Google Maps could not load. Check the API key, billing, and Maps JavaScript API settings."
-          : "The free map could not load. Check your internet connection and try again."
+        "Google Maps could not load. Check the API key, billing, Maps JavaScript API, Places API, and allowed website referrers."
       );
     });
 
@@ -278,7 +224,10 @@ export function MapLocationPickerModal({
     if (mapContainerRef.current && typeof ResizeObserver !== "undefined") {
       ro = new ResizeObserver(() => {
         const map = mapRef.current;
-        if (map && "invalidateSize" in map) map.invalidateSize();
+        if (map) {
+          google.maps.event.trigger(map, "resize");
+          map.setCenter({ lat: mapLat, lng: mapLon });
+        }
       });
       ro.observe(mapContainerRef.current);
     }
@@ -293,13 +242,9 @@ export function MapLocationPickerModal({
         window.clearTimeout(gpsTimeoutRef.current);
       }
       const marker = markerRef.current;
-      if (marker && "setMap" in marker) marker.setMap(null);
+      marker?.setMap(null);
       googleMapListenersRef.current.forEach((listener) => listener.remove());
       googleMapListenersRef.current = [];
-      const map = mapRef.current;
-      if (map && "invalidateSize" in map) {
-        map.remove();
-      }
       mapRef.current = null;
       markerRef.current = null;
     };
@@ -307,15 +252,11 @@ export function MapLocationPickerModal({
   }, []);
 
   const movePinTo = (nextLat: number, nextLon: number, skipReverse = false) => {
-    const map = mapRef.current;
-    const marker = markerRef.current;
-    if (map && marker && "setView" in map && "setLatLng" in marker) {
-      map.setView([nextLat, nextLon], 16, { animate: true });
-      marker.setLatLng([nextLat, nextLon]);
-    } else if (map && marker && "setCenter" in map && "setPosition" in marker) {
+    if (mapRef.current && markerRef.current) {
+      const map = mapRef.current;
       map.setCenter({ lat: nextLat, lng: nextLon });
       map.setZoom(16);
-      marker.setPosition({ lat: nextLat, lng: nextLon });
+      markerRef.current.setPosition({ lat: nextLat, lng: nextLon });
     }
     if (!skipReverse) {
       resolveCoords(nextLat, nextLon);
@@ -416,40 +357,20 @@ export function MapLocationPickerModal({
     }, 25000);
   };
 
-  const searchOpenMap = async (query: string, requestId: number) => {
-    const res = await fetch(
-      `/api/location/search?q=${encodeURIComponent(query)}&lat=${encodeURIComponent(
-        lat
-      )}&lon=${encodeURIComponent(lon)}`
-    );
-    if (!res.ok) throw new Error(`Free map place search failed (${res.status})`);
-    const data = await res.json();
-    if (requestId !== searchRequestRef.current) return;
-
-    const found: SearchResult[] = data.results ?? [];
-    setSearchResults(found);
-    if (found.length === 0) {
-      setStatusNote("No matching area found — click directly on the map or use Live GPS.");
-    }
-  };
-
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     const query = searchQuery.trim();
     if (query.length < 2) return;
+    if (!googleMapsApiKey) {
+      setStatusNote(
+        "Google Maps search requires NEXT_PUBLIC_GOOGLE_MAPS_API_KEY in the deployment build environment."
+      );
+      return;
+    }
 
     const requestId = ++searchRequestRef.current;
     setSearching(true);
     try {
-      const compactQuery = query.replace(/[\s-]/g, "");
-      if (!googleMapsApiKey || /^\d{6}$/.test(compactQuery)) {
-        await searchOpenMap(
-          /^\d{6}$/.test(compactQuery) ? compactQuery : query,
-          requestId
-        );
-        return;
-      }
-
       const places = await loadGoogleMapsPlacesLibrary(googleMapsApiKey);
       const sessionToken = new places.AutocompleteSessionToken();
       const { suggestions } =
@@ -477,26 +398,14 @@ export function MapLocationPickerModal({
           },
         ];
       });
-      if (found.length > 0) {
-        setSearchResults(found);
-      } else {
-        await searchOpenMap(query, requestId);
+      setSearchResults(found);
+      if (found.length === 0) {
+        setStatusNote("No matching Google Maps place found. Try another location.");
       }
     } catch (error) {
       if (requestId !== searchRequestRef.current) return;
-      if (googleMapsApiKey) {
-        console.error("Google Places search failed; falling back to free map search", error);
-        setStatusNote("Google Places search failed; showing free map search results.");
-        try {
-          await searchOpenMap(query, requestId);
-        } catch (fallbackError) {
-          console.error("Free map place search failed", fallbackError);
-          setStatusNote("Place search failed. Try another location or pin it on the map.");
-        }
-      } else {
-        console.error("Free map place search failed", error);
-        setStatusNote("Place search failed. Try another location or pin it on the map.");
-      }
+      console.error("Google Places search failed", error);
+      setStatusNote("Google Maps place search failed. Check the Places API key settings.");
     } finally {
       if (requestId === searchRequestRef.current) setSearching(false);
     }
@@ -504,46 +413,34 @@ export function MapLocationPickerModal({
 
   const handleSelectSearchResult = async (result: SearchResult) => {
     searchRequestRef.current += 1;
-    if (result.googlePrediction) {
-      setSearching(true);
-      try {
-        const place = result.googlePrediction.toPlace();
-        await place.fetchFields({
-          fields: ["displayName", "formattedAddress", "location", "addressComponents"],
-        });
-        const location = place.location;
-        if (!location) throw new Error("Selected Google Place has no coordinates");
+    setSearching(true);
+    try {
+      const place = result.googlePrediction.toPlace();
+      await place.fetchFields({
+        fields: ["displayName", "formattedAddress", "location", "addressComponents"],
+      });
+      const location = place.location;
+      if (!location) throw new Error("Selected Google Place has no coordinates");
 
-        const postalCode =
-          place.addressComponents?.find((component) =>
-            component.types.includes("postal_code")
-          )?.longText ?? "";
-        const selectedAddress =
-          place.formattedAddress ?? place.displayName ?? result.displayName;
+      const postalCode =
+        place.addressComponents?.find((component) =>
+          component.types.includes("postal_code")
+        )?.longText ?? "";
+      const selectedAddress =
+        place.formattedAddress ?? place.displayName ?? result.displayName;
 
-        setAddress(selectedAddress);
-        setZipcode(postalCode);
-        setSearchQuery(result.displayName);
-        setSearchResults([]);
-        setStatusNote(`Selected ${result.displayName}. Verify the address.`);
-        movePinTo(location.lat(), location.lng(), true);
-      } catch (error) {
-        console.error("Could not load Google Place details", error);
-        setStatusNote("Could not load this place. Check Places API (New) access and try again.");
-      } finally {
-        setSearching(false);
-      }
-      return;
+      setAddress(selectedAddress);
+      setZipcode(postalCode);
+      setSearchQuery(result.displayName);
+      setSearchResults([]);
+      setStatusNote(`Selected ${result.displayName}. Verify the address.`);
+      movePinTo(location.lat(), location.lng(), true);
+    } catch (error) {
+      console.error("Could not load Google Place details", error);
+      setStatusNote("Could not load this place. Check Places API (New) access and try again.");
+    } finally {
+      setSearching(false);
     }
-
-    if (result.latitude === undefined || result.longitude === undefined) {
-      setStatusNote("This search result has no map coordinates. Choose another result.");
-      return;
-    }
-    setAddress(result.displayName);
-    if (result.zipcode) setZipcode(result.zipcode);
-    setSearchResults([]);
-    movePinTo(result.latitude, result.longitude, true);
   };
 
   const storeLocation =
@@ -623,7 +520,7 @@ export function MapLocationPickerModal({
             <div className="max-h-36 divide-y divide-slate-100 overflow-y-auto border-b border-slate-200 bg-white px-4 text-xs">
               {searchResults.map((res, idx) => (
                 <button
-                  key={res.googlePrediction?.placeId ?? `${res.displayName}-${idx}`}
+                  key={res.googlePrediction.placeId ?? `${res.displayName}-${idx}`}
                   type="button"
                   onClick={() => void handleSelectSearchResult(res)}
                   className="flex w-full items-center justify-between gap-2 py-2 text-left hover:bg-slate-50"
@@ -632,9 +529,6 @@ export function MapLocationPickerModal({
                     <span className="block line-clamp-1 text-slate-800">{res.displayName}</span>
                     <span className="block font-mono text-[10px] text-slate-500">
                       {res.areaName || res.placeType}
-                      {res.latitude !== undefined && res.longitude !== undefined
-                        ? ` · ${res.latitude.toFixed(6)}, ${res.longitude.toFixed(6)}`
-                        : ""}
                     </span>
                   </span>
                   {res.zipcode && (

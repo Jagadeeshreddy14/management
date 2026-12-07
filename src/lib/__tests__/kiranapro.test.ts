@@ -46,6 +46,7 @@ import {
   describeOrderMilestone,
 } from "@/lib/notifications";
 import { getFirestoreStateDocumentPath } from "@/lib/server/repository";
+import { getApplicationOrigin } from "@/lib/server/application-origin";
 import { registerSchema } from "@/lib/validation/schemas";
 import { NextRequest } from "next/server";
 import { GET as searchLocation } from "@/app/api/location/search/route";
@@ -60,6 +61,31 @@ describe("Demo workspace storage", () => {
   it("uses a separate Firestore document for demo data", () => {
     assert.equal(getFirestoreStateDocumentPath(false), "kiranapro_state/primary");
     assert.equal(getFirestoreStateDocumentPath(true), "kiranapro_state/demo");
+  });
+});
+
+describe("Application origin", () => {
+  it("uses the public production URL rather than an internal localhost request URL", () => {
+    const previousNodeEnv = process.env.NODE_ENV;
+    const previousAppBaseUrl = process.env.APP_BASE_URL;
+    const previousRenderUrl = process.env.RENDER_EXTERNAL_URL;
+    process.env.NODE_ENV = "production";
+    delete process.env.APP_BASE_URL;
+    delete process.env.RENDER_EXTERNAL_URL;
+
+    try {
+      assert.equal(
+        getApplicationOrigin("http://localhost:10000"),
+        "https://management-5a38.onrender.com"
+      );
+    } finally {
+      if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previousNodeEnv;
+      if (previousAppBaseUrl === undefined) delete process.env.APP_BASE_URL;
+      else process.env.APP_BASE_URL = previousAppBaseUrl;
+      if (previousRenderUrl === undefined) delete process.env.RENDER_EXTERNAL_URL;
+      else process.env.RENDER_EXTERNAL_URL = previousRenderUrl;
+    }
   });
 });
 
