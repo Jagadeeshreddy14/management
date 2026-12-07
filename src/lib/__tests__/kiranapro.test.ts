@@ -903,13 +903,48 @@ describe("KiranaPro RBAC & Account Security", () => {
     assert.equal(couponOrder.couponCode, "FRESH10");
     assert.equal(couponOrder.discountPaise, 2650);
 
+    const updatedProfile = updateCustomerAccountInState(state, customer, {
+      action: "update_profile",
+      name: "Updated Customer",
+    });
+    assert.equal(updatedProfile.name, "Updated Customer");
+    assert.equal(
+      state.users.find((user) => user.id === customer.id)?.name,
+      "Updated Customer"
+    );
+
     const afterAddr = updateCustomerAccountInState(state, customer, {
       action: "add_address",
       label: "Work",
       address: "MG Road Office",
       zipcode: "560008",
     });
-    assert.ok(afterAddr.savedAddresses?.some((a) => a.zipcode === "560008"));
+    const savedAddress = afterAddr.savedAddresses?.find(
+      (address) => address.zipcode === "560008"
+    );
+    assert.ok(savedAddress);
+    const updatedAddressProfile = updateCustomerAccountInState(state, customer, {
+      action: "update_address",
+      addressId: savedAddress.id,
+      label: "Home",
+      address: "22 MG Road",
+      zipcode: "560001",
+      latitude: 12.9716,
+      longitude: 77.5946,
+    });
+    assert.deepEqual(
+      updatedAddressProfile.savedAddresses?.find(
+        (address) => address.id === savedAddress.id
+      ),
+      {
+        id: savedAddress.id,
+        label: "Home",
+        address: "22 MG Road",
+        zipcode: "560001",
+        latitude: 12.9716,
+        longitude: 77.5946,
+      }
+    );
 
     const afterWish = updateCustomerAccountInState(state, customer, {
       action: "toggle_wishlist",

@@ -11,7 +11,20 @@ import { optionalPostalCodeSchema } from "@/lib/validation/schemas";
 
 const accountMutationSchema = z.discriminatedUnion("action", [
   z.object({
+    action: z.literal("update_profile"),
+    name: z.string().trim().min(2).max(80),
+  }),
+  z.object({
     action: z.literal("add_address"),
+    label: z.enum(["Home", "Work", "Other"]),
+    address: z.string().min(5).max(240),
+    zipcode: optionalPostalCodeSchema,
+    latitude: z.number().min(-90).max(90).optional(),
+    longitude: z.number().min(-180).max(180).optional(),
+  }),
+  z.object({
+    action: z.literal("update_address"),
+    addressId: z.string().min(1),
     label: z.enum(["Home", "Work", "Other"]),
     address: z.string().min(5).max(240),
     zipcode: optionalPostalCodeSchema,
@@ -55,7 +68,7 @@ const accountMutationSchema = z.discriminatedUnion("action", [
   }),
 ]).superRefine((input, ctx) => {
   if (
-    input.action === "add_address" &&
+    (input.action === "add_address" || input.action === "update_address") &&
     (input.latitude === undefined) !== (input.longitude === undefined)
   ) {
     ctx.addIssue({

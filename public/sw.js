@@ -1,5 +1,5 @@
-const CACHE_NAME = "kiranapro-v1";
-const APP_SHELL = ["/", "/pos", "/products", "/inventory", "/staff", "/settings", "/login", "/manifest.webmanifest", "/icon.svg"];
+const CACHE_NAME = "kiranapro-v2";
+const APP_SHELL = ["/", "/shop", "/pos", "/products", "/inventory", "/staff", "/settings", "/login", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

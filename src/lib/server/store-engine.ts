@@ -1973,8 +1973,18 @@ export function updateCustomerAccountInState(
   state: DatabaseState,
   user: SafeUser,
   input:
+    | { action: "update_profile"; name: string }
     | {
         action: "add_address";
+        label: "Home" | "Work" | "Other";
+        address: string;
+        zipcode?: string;
+        latitude?: number;
+        longitude?: number;
+      }
+    | {
+        action: "update_address";
+        addressId: string;
         label: "Home" | "Work" | "Other";
         address: string;
         zipcode?: string;
@@ -2009,19 +2019,47 @@ export function updateCustomerAccountInState(
   const profile = getOrCreateCustomerProfileForUser(state, user);
   const now = new Date().toISOString();
 
-  if (input.action === "add_address") {
+  if (input.action === "update_profile") {
+    const account = state.users.find(
+      (candidate) =>
+        candidate.id === user.id && candidate.businessId === user.businessId
+    );
+    if (!account || account.role !== "customer") {
+      throw new HttpError(404, "Customer account not found");
+    }
+    account.name = input.name.trim();
+    account.updatedAt = now;
+    profile.name = account.name;
+  } else if (
+    input.action === "add_address" ||
+    input.action === "update_address"
+  ) {
     const zipcode = (input.zipcode ?? "").trim();
     if (zipcode && !/^\d{5,6}$/.test(zipcode)) {
       throw new HttpError(400, "Postal code must contain 5 or 6 digits");
     }
-    profile.savedAddresses!.push({
-      id: uid("addr"),
-      label: input.label,
-      address: input.address.trim(),
-      zipcode,
-      latitude: input.latitude,
-      longitude: input.longitude,
-    });
+    if (input.action === "update_address") {
+      const address = profile.savedAddresses!.find(
+        (saved) => saved.id === input.addressId
+      );
+      if (!address) throw new HttpError(404, "Saved address not found");
+      Object.assign(address, {
+        label: input.label,
+        address: input.address.trim(),
+        zipcode,
+        latitude: input.latitude,
+        longitude: input.longitude,
+      });
+    } else {
+      profile.savedAddresses!.push({
+        id: uid("addr"),
+        label: input.label,
+        address: input.address.trim(),
+        zipcode,
+        latitude: input.latitude,
+        longitude: input.longitude,
+      });
+    }
   } else if (input.action === "remove_address") {
     profile.savedAddresses = profile.savedAddresses!.filter(
       (a) => a.id !== input.addressId

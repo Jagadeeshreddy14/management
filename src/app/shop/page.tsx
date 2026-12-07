@@ -16,6 +16,7 @@ import {
   ShoppingCart,
   Plus,
   Minus,
+  Pencil,
   Tag,
   CheckCircle2,
   AlertTriangle,
@@ -41,6 +42,7 @@ import {
   Bike,
   Download,
   PhoneCall,
+  Gift,
 } from "lucide-react";
 import { useAppStore } from "@/lib/client/session-store";
 import { formatINR } from "@/lib/money";
@@ -51,6 +53,7 @@ import {
 import type {
   Business,
   Category,
+  CustomerSummary,
   CustomerSubscription,
   DeliveryOrder,
   SaleRecord,
@@ -76,8 +79,22 @@ import {
   getStorefrontCoupons,
 } from "@/lib/storefront-promotions";
 
-type NavSection = "home" | "categories" | "search" | "cart" | "orders" | "account";
-type AccountSubTab = "addresses" | "wishlist" | "subscriptions" | "payments" | "support";
+type NavSection =
+  | "home"
+  | "categories"
+  | "search"
+  | "offers"
+  | "cart"
+  | "orders"
+  | "account";
+type AccountSubTab =
+  | "profile"
+  | "addresses"
+  | "wishlist"
+  | "subscriptions"
+  | "rewards"
+  | "payments"
+  | "support";
 
 interface PaymentHistoryItem {
   orderId: string;
@@ -101,7 +118,13 @@ type StorefrontMarketing = Pick<
 
 export default function CustomerShopPage() {
   const router = useRouter();
-  const { user, activeStoreId, setActiveStoreId, logout } = useAppStore();
+  const {
+    user,
+    activeStoreId,
+    setActiveStoreId,
+    logout,
+    refreshSession,
+  } = useAppStore();
 
   const [section, setSection] = useState<NavSection>("home");
   const [accountTab, setAccountTab] = useState<AccountSubTab>("addresses");
@@ -120,6 +143,9 @@ export default function CustomerShopPage() {
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
   const [appInstalled, setAppInstalled] = useState(false);
   const [orders, setOrders] = useState<DeliveryOrder[]>([]);
+  const [orderFilter, setOrderFilter] = useState<
+    "all" | "active" | "delivered" | "cancelled"
+  >("all");
   const [invoicesByOrderId, setInvoicesByOrderId] = useState<Record<string, SaleRecord>>({});
   const [activeInvoiceSale, setActiveInvoiceSale] = useState<SaleRecord | null>(null);
   const [openInvoiceEmailForm, setOpenInvoiceEmailForm] = useState(false);
@@ -127,9 +153,11 @@ export default function CustomerShopPage() {
   const [invoiceEmail, setInvoiceEmail] = useState("");
   const invoiceEmailInitRef = useRef(false);
   const [savedAddresses, setSavedAddresses] = useState<SavedCustomerAddress[]>([]);
+  const [customerProfile, setCustomerProfile] = useState<CustomerSummary | null>(null);
   const [wishlistIds, setWishlistIds] = useState<string[]>([]);
   const [subscriptions, setSubscriptions] = useState<CustomerSubscription[]>([]);
   const [paymentHistory, setPaymentHistory] = useState<PaymentHistoryItem[]>([]);
+  const [profileName, setProfileName] = useState(user?.name ?? "");
 
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("");
@@ -171,6 +199,7 @@ export default function CustomerShopPage() {
   const [newAddrLabel, setNewAddrLabel] = useState<"Home" | "Work" | "Other">("Home");
   const [newAddrText, setNewAddrText] = useState("");
   const [newAddrZip, setNewAddrZip] = useState("");
+  const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
   const [newAddrLocation, setNewAddrLocation] = useState<{
     latitude: number;
     longitude: number;
@@ -189,6 +218,10 @@ export default function CustomerShopPage() {
   const deliveryAddressInitializedRef = useRef(false);
   const restoredCartUserRef = useRef<string | null>(null);
 
+  useEffect(() => {
+    if (user?.name) setProfileName(user.name);
+  }, [user?.name]);
+
   const openLogin = () => {
     if (Object.values(cart).some((quantity) => quantity > 0)) {
       try {
@@ -206,6 +239,7 @@ export default function CustomerShopPage() {
       openLogin();
       return;
     }
+    setOnlyOffers(nextSection === "offers");
     setSection(nextSection);
   };
 
@@ -257,6 +291,7 @@ export default function CustomerShopPage() {
       }
       if (accRes?.ok) {
         const a = await accRes.json();
+        setCustomerProfile(a.profile ?? null);
         setSavedAddresses(a.savedAddresses ?? []);
         setWishlistIds(a.wishlistProductIds ?? []);
         setSubscriptions(a.subscriptions ?? []);
@@ -558,6 +593,20 @@ export default function CustomerShopPage() {
     }
     return list;
   }, [products, selectedCategory, onlyInStock, onlyOffers, search, sortBy]);
+
+  const visibleOrders = useMemo(
+    () =>
+      orders.filter((order) => {
+        if (orderFilter === "all") return true;
+        if (orderFilter === "delivered") return order.status === "delivered";
+        const isCancelled = ["cancelled", "rejected", "failed"].includes(
+          order.status
+        );
+        if (orderFilter === "cancelled") return isCancelled;
+        return order.status !== "delivered" && !isCancelled;
+      }),
+    [orders, orderFilter]
+  );
 
   // Curated Home sections from live backend catalog & real customer orders
   const todaysOffers = useMemo(
@@ -898,6 +947,7 @@ export default function CustomerShopPage() {
       return false;
     }
     setSavedAddresses(data.savedAddresses ?? []);
+    setCustomerProfile(data.profile ?? customerProfile);
     setWishlistIds(data.wishlistProductIds ?? []);
     setSubscriptions(data.subscriptions ?? []);
     return true;
@@ -1493,9 +1543,10 @@ export default function CustomerShopPage() {
                 [
                   { id: "home", label: "Home", icon: Home },
                   { id: "categories", label: "Categories", icon: LayoutGrid },
+                  { id: "offers", label: "Offers", icon: Tag },
                   { id: "search", label: "Search", icon: Search },
                   { id: "orders", label: "My Orders", icon: Package },
-                  { id: "account", label: "My Account", icon: User },
+                  { id: "account", label: "Profile", icon: User },
                 ] as const
               ).map((item) => {
                 const Icon = item.icon;
@@ -1553,11 +1604,17 @@ export default function CustomerShopPage() {
                 type="text"
                 value={search}
                 onFocus={() => {
-                  if (section !== "categories") setSection("search");
+                  if (section !== "categories") {
+                    setOnlyOffers(false);
+                    setSection("search");
+                  }
                 }}
                 onChange={(e) => {
                   setSearch(e.target.value);
-                  if (section !== "categories") setSection("search");
+                  if (section !== "categories") {
+                    setOnlyOffers(false);
+                    setSection("search");
+                  }
                 }}
                 placeholder="Search groceries..."
                 className="w-full rounded-full border border-slate-200 bg-[#F4F7F4] py-2.5 pr-4 pl-10 text-sm outline-none focus:border-[#168447] focus:bg-white"
@@ -1718,9 +1775,13 @@ export default function CustomerShopPage() {
             <input
               type="text"
               value={search}
-              onFocus={() => setSection("search")}
+              onFocus={() => {
+                setOnlyOffers(false);
+                setSection("search");
+              }}
               onChange={(e) => {
                 setSearch(e.target.value);
+                setOnlyOffers(false);
                 setSection("search");
               }}
               placeholder="Search groceries..."
@@ -1752,7 +1813,10 @@ export default function CustomerShopPage() {
           </div>
         )}
 
-        {(section === "home" || section === "categories" || section === "search") && (
+        {(section === "home" ||
+          section === "categories" ||
+          section === "search" ||
+          section === "offers") && (
           <div className="space-y-6">
             {/* Full-Width Product Experience (2-col mobile, 3-col tablet, 4-5 col desktop) */}
             <div className="space-y-6">
@@ -2099,6 +2163,153 @@ export default function CustomerShopPage() {
                     </section>
                   )}
                 </>
+              ) : section === "offers" ? (
+                <div className="space-y-5">
+                  <section className="rounded-2xl bg-[#e8f4e5] p-5 sm:p-7">
+                    <span className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1 text-[11px] font-bold uppercase text-[#168447]">
+                      <Tag className="h-3.5 w-3.5" /> Store deals
+                    </span>
+                    <h1 className="mt-3 text-2xl font-extrabold text-[#173b2b] sm:text-3xl">
+                      Offers at {storefrontMarketing?.name || "your local store"}
+                    </h1>
+                    <p className="mt-1 text-sm text-[#173b2b]/75">
+                      Live discounts and coupon rules configured by the store.
+                    </p>
+                  </section>
+
+                  {(storefrontMarketing?.storefrontOffers?.length ?? 0) > 0 && (
+                    <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {storefrontMarketing?.storefrontOffers
+                        ?.filter((offer) => offer.isActive)
+                        .map((offer) => {
+                          const coupon = storefrontCoupons.find(
+                            (item) => item.code === offer.couponCode
+                          );
+                          return (
+                            <article
+                              key={offer.id}
+                              className="flex flex-col justify-between rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm"
+                            >
+                              <div>
+                                <h2 className="text-base font-extrabold text-[#173b2b]">
+                                  {offer.title}
+                                </h2>
+                                <p className="mt-1 text-sm text-slate-600">
+                                  {offer.description}
+                                </p>
+                                {coupon && (
+                                  <p className="mt-2 text-xs font-medium text-slate-500">
+                                    {coupon.discountType === "fixed"
+                                      ? `${formatINR(coupon.discountValue)} off`
+                                      : `${coupon.discountValue}% off`}
+                                    {coupon.minOrderAmountPaise > 0
+                                      ? ` · Min. order ${formatINR(coupon.minOrderAmountPaise)}`
+                                      : ""}
+                                    {coupon.maxDiscountPaise
+                                      ? ` · Up to ${formatINR(coupon.maxDiscountPaise)}`
+                                      : ""}
+                                  </p>
+                                )}
+                              </div>
+                              {coupon && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCouponInput(coupon.code);
+                                    setMessage(
+                                      `${coupon.code} is ready. Add eligible items and apply it in your cart.`
+                                    );
+                                    setOnlyOffers(false);
+                                    setSection("categories");
+                                  }}
+                                  className="mt-4 self-start rounded-lg border border-dashed border-emerald-500 px-3 py-2 font-mono text-xs font-bold text-emerald-800 hover:bg-emerald-50"
+                                >
+                                  Apply {coupon.code}
+                                </button>
+                              )}
+                            </article>
+                          );
+                        })}
+                    </section>
+                  )}
+
+                  {storefrontCoupons.length > 0 && (
+                    <section className="space-y-3">
+                      <h2 className="text-lg font-extrabold text-[#202820]">
+                        Available coupons
+                      </h2>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {storefrontCoupons.map((coupon) => (
+                          <article
+                            key={coupon.id}
+                            className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-[#168447]/50 bg-white p-4"
+                          >
+                            <div>
+                              <div className="font-mono text-sm font-extrabold text-[#168447]">
+                                {coupon.code}
+                              </div>
+                              <p className="mt-1 text-xs text-slate-600">
+                                {coupon.title}
+                              </p>
+                              {coupon.minOrderAmountPaise > 0 && (
+                                <p className="mt-1 text-[11px] text-slate-500">
+                                  Minimum order{" "}
+                                  {formatINR(coupon.minOrderAmountPaise)}
+                                </p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCouponInput(coupon.code);
+                                setMessage(
+                                  `${coupon.code} is ready. Add eligible items and apply it in your cart.`
+                                );
+                                setOnlyOffers(false);
+                                setSection("categories");
+                              }}
+                              className="shrink-0 rounded-lg bg-[#168447] px-3 py-2 text-xs font-bold text-white hover:bg-[#126b39]"
+                            >
+                              Apply
+                            </button>
+                          </article>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  <section className="space-y-3">
+                    <h2 className="text-lg font-extrabold text-[#202820]">
+                      Discounted products
+                    </h2>
+                    {filteredProducts.length === 0 ? (
+                      <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                        There are no in-stock discounted products right now.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                        {filteredProducts.map((product) => (
+                          <ShopProductCard
+                            key={product.id}
+                            product={product}
+                            qtyInCart={cart[product.id] ?? 0}
+                            isWishlisted={wishlistIds.includes(product.id)}
+                            onAdd={() => addOne(product)}
+                            onDec={() => decOne(product.id)}
+                            onInc={() => addOne(product)}
+                            onToggleWishlist={() =>
+                              mutateAccount({
+                                action: "toggle_wishlist",
+                                productId: product.id,
+                              })
+                            }
+                            onOpenDetails={() => setDetailProduct(product)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
               ) : (
                 /* Categories & Search Filtered View */
                 <div className="space-y-4">
@@ -2206,16 +2417,41 @@ export default function CustomerShopPage() {
             <h1 className="text-xl font-extrabold text-[#202820]">
               My Orders &amp; Live Delivery Tracking
             </h1>
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "active", label: "Active" },
+                  { id: "delivered", label: "Delivered" },
+                  { id: "cancelled", label: "Cancelled" },
+                ] as const
+              ).map((filter) => (
+                <button
+                  key={filter.id}
+                  type="button"
+                  onClick={() => setOrderFilter(filter.id)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-bold ${
+                    orderFilter === filter.id
+                      ? "bg-[#168447] text-white"
+                      : "border border-slate-200 bg-white text-slate-700"
+                  }`}
+                >
+                  {filter.label}
+                </button>
+              ))}
+            </div>
             {accountLoading ? (
               <div className="animate-pulse rounded-[14px] border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
                 Loading your orders…
               </div>
-            ) : orders.length === 0 ? (
+            ) : visibleOrders.length === 0 ? (
               <div className="rounded-[14px] border border-slate-200 bg-white p-10 text-center text-xs text-slate-500">
-                You haven&apos;t placed any orders yet.
+                {orders.length === 0
+                  ? "You haven’t placed any orders yet."
+                  : `There are no ${orderFilter} orders.`}
               </div>
             ) : (
-              orders.map((ord) => (
+              visibleOrders.map((ord) => (
                 <div
                   key={ord.id}
                   className="kp-motion-card space-y-3 rounded-[14px] border border-slate-200 bg-white p-4"
@@ -2364,6 +2600,7 @@ export default function CustomerShopPage() {
             <div className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
               {(
                 [
+                  { id: "profile", label: "My Profile", icon: User },
                   { id: "addresses", label: "Saved Addresses", icon: MapPin },
                   { id: "wishlist", label: `Wishlist (${wishlistIds.length})`, icon: Heart },
                   {
@@ -2371,6 +2608,7 @@ export default function CustomerShopPage() {
                     label: `Subscriptions (${subscriptions.length})`,
                     icon: Repeat,
                   },
+                  { id: "rewards", label: "Rewards", icon: Gift },
                   { id: "payments", label: "Payment History", icon: CreditCard },
                   { id: "support", label: "Support", icon: Headphones },
                 ] as const
@@ -2395,6 +2633,67 @@ export default function CustomerShopPage() {
             </div>
             </aside>
             <div className="min-w-0 space-y-4">
+
+            {accountTab === "profile" && (
+              <form
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  const saved = await mutateAccount({
+                    action: "update_profile",
+                    name: profileName,
+                  });
+                  if (saved) {
+                    await refreshSession();
+                    setMessage("Your profile name was updated.");
+                  }
+                }}
+                className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5"
+              >
+                <div>
+                  <h2 className="text-base font-extrabold text-[#202820]">
+                    Profile details
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Your verified email and mobile number are used to protect your account.
+                  </p>
+                </div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Full name
+                  <input
+                    required
+                    minLength={2}
+                    maxLength={80}
+                    value={profileName}
+                    onChange={(event) => setProfileName(event.target.value)}
+                    className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-normal text-[#202820]"
+                  />
+                </label>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Email
+                    <input
+                      value={user?.email ?? ""}
+                      readOnly
+                      className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal text-slate-600"
+                    />
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Mobile number
+                    <input
+                      value={user?.phone ?? ""}
+                      readOnly
+                      className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal text-slate-600"
+                    />
+                  </label>
+                </div>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#168447] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#126b39]"
+                >
+                  <Save className="h-4 w-4" /> Save profile
+                </button>
+              </form>
+            )}
 
             {accountTab === "addresses" && (
               <div className="space-y-5">
@@ -2425,19 +2724,39 @@ export default function CustomerShopPage() {
                             )}
                             {addr.label}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              mutateAccount({
-                                action: "remove_address",
-                                addressId: addr.id,
-                              })
-                            }
-                            aria-label={`Remove ${addr.label} address`}
-                            className="kp-action rounded-full bg-rose-50 p-2 text-rose-600 hover:bg-rose-100"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingAddressId(addr.id);
+                                setNewAddrLabel(addr.label);
+                                setNewAddrText(addr.address);
+                                setNewAddrZip(addr.zipcode ?? "");
+                                setNewAddrLocation(
+                                  addr.latitude !== undefined && addr.longitude !== undefined
+                                    ? { latitude: addr.latitude, longitude: addr.longitude }
+                                    : null
+                                );
+                              }}
+                              aria-label={`Edit ${addr.label} address`}
+                              className="kp-action rounded-full bg-[#eff9ed] p-2 text-[#168447] hover:bg-[#dff2dc]"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                mutateAccount({
+                                  action: "remove_address",
+                                  addressId: addr.id,
+                                })
+                              }
+                              aria-label={`Remove ${addr.label} address`}
+                              className="kp-action rounded-full bg-rose-50 p-2 text-rose-600 hover:bg-rose-100"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
                         </div>
                         <p className="mt-2 line-clamp-2 text-sm font-medium leading-6 text-[#202820]">
                           <MapPin className="mr-1 inline h-4 w-4 text-[#168447]" />
@@ -2484,7 +2803,8 @@ export default function CustomerShopPage() {
                   onSubmit={async (e) => {
                     e.preventDefault();
                     const ok = await mutateAccount({
-                      action: "add_address",
+                      action: editingAddressId ? "update_address" : "add_address",
+                      ...(editingAddressId ? { addressId: editingAddressId } : {}),
                       label: newAddrLabel,
                       address: newAddrText,
                       zipcode: newAddrZip,
@@ -2495,16 +2815,17 @@ export default function CustomerShopPage() {
                       setNewAddrText("");
                       setNewAddrZip("");
                       setNewAddrLocation(null);
-                      setMessage("Saved new delivery address.");
+                      setEditingAddressId(null);
+                      setMessage(editingAddressId ? "Address updated." : "Saved new delivery address.");
                     }
                   }}
                   className="kp-motion-card space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
                 >
                   <h2 className="flex items-center gap-2 text-base font-extrabold text-[#202820]">
                     <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#168447] text-white">
-                      <Plus className="h-5 w-5" />
+                      {editingAddressId ? <Pencil className="h-4 w-4" /> : <Plus className="h-5 w-5" />}
                     </span>
-                    Add New Address
+                      {editingAddressId ? "Edit Address" : "Add New Address"}
                   </h2>
                   <p className="text-xs text-slate-600">
                     Delivery coverage is checked by map distance from your store; postal code is optional.
@@ -2555,8 +2876,22 @@ export default function CustomerShopPage() {
                       className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#168447] px-5 py-3 text-sm font-bold text-white hover:bg-[#126b39]"
                     >
                       <Save className="h-4 w-4" />
-                      Save Address
+                      {editingAddressId ? "Update Address" : "Save Address"}
                     </button>
+                    {editingAddressId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingAddressId(null);
+                          setNewAddrText("");
+                          setNewAddrZip("");
+                          setNewAddrLocation(null);
+                        }}
+                        className="rounded-xl border border-slate-300 px-4 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50"
+                      >
+                        Cancel
+                      </button>
+                    )}
                   </div>
                 </form>
                 </MotionReveal>
@@ -2724,6 +3059,40 @@ export default function CustomerShopPage() {
               </div>
             )}
 
+            {accountTab === "rewards" && (
+              <section className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-2xl bg-[#173b2b] p-5 text-white">
+                    <div className="flex items-center gap-2 text-sm font-bold">
+                      <Gift className="h-4 w-4 text-amber-300" />
+                      Reward points
+                    </div>
+                    <div className="mt-4 text-3xl font-extrabold">
+                      {customerProfile?.loyaltyPoints ?? 0}
+                    </div>
+                    <p className="mt-1 text-xs text-white/75">
+                      Points recorded on your customer account
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5">
+                    <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                      Recorded purchases
+                    </div>
+                    <div className="mt-4 text-2xl font-extrabold text-[#202820]">
+                      {formatINR(customerProfile?.totalPurchasesPaise ?? 0)}
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Total purchases recorded for this account
+                    </p>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-950">
+                  Wallet balance and point redemption are not enabled for this store yet.
+                  No wallet credit or reward value is assumed here.
+                </div>
+              </section>
+            )}
+
             {accountTab === "support" && (
               <div className="space-y-2 rounded-[14px] border border-slate-200 bg-white p-5 text-xs">
                 <h2 className="text-sm font-extrabold text-[#202820]">
@@ -2886,7 +3255,11 @@ export default function CustomerShopPage() {
       )}
 
       {/* Floating Cart Summary Bar */}
-      {totalItemCount > 0 && (section === "home" || section === "categories" || section === "search") && (
+      {totalItemCount > 0 &&
+        (section === "home" ||
+          section === "categories" ||
+          section === "search" ||
+          section === "offers") && (
         <div className="fixed inset-x-3 bottom-16 z-30 lg:right-6 lg:bottom-5 lg:left-auto lg:w-96">
           <button
             type="button"
@@ -2916,7 +3289,7 @@ export default function CustomerShopPage() {
         </div>
       )}
 
-      {/* Mobile Sticky Bottom Navigation (<1024px): Home, Categories, Search, Orders, Account */}
+      {/* Mobile Sticky Bottom Navigation: Home, Categories, Offers, Orders, Profile */}
       <nav
         aria-label="Mobile customer navigation"
         className="fixed inset-x-0 bottom-0 z-30 flex h-14 items-center justify-around border-t border-slate-200 bg-white lg:hidden"
@@ -2925,9 +3298,9 @@ export default function CustomerShopPage() {
           [
             { id: "home", label: "Home", icon: Home },
             { id: "categories", label: "Categories", icon: LayoutGrid },
-            { id: "search", label: "Search", icon: Search },
+            { id: "offers", label: "Offers", icon: Tag },
             { id: "orders", label: "Orders", icon: Package },
-            { id: "account", label: "Account", icon: User },
+            { id: "account", label: "Profile", icon: User },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
