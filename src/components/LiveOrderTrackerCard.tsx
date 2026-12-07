@@ -96,6 +96,7 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
   const mapRef = useRef<google.maps.Map | null>(null);
   const markersRef = useRef<google.maps.Marker[]>([]);
   const routeLineRef = useRef<google.maps.Polyline | null>(null);
+  const arrivalRadiusRef = useRef<google.maps.Circle | null>(null);
   const googleMapsApiKey =
     process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY?.trim() ?? "";
 
@@ -229,16 +230,19 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
           new Map(mapContainerRef.current, {
             center: dropPosition,
             zoom: 14,
-            maxZoom: 16,
+            maxZoom: order.arrivalNotifiedAt ? 19 : 18,
             mapTypeControl: false,
             streetViewControl: false,
             fullscreenControl: false,
           });
         mapRef.current = map;
+        map.setOptions({ maxZoom: order.arrivalNotifiedAt ? 19 : 18 });
         markersRef.current.forEach((marker) => marker.setMap(null));
         markersRef.current = [];
         routeLineRef.current?.setMap(null);
         routeLineRef.current = null;
+        arrivalRadiusRef.current?.setMap(null);
+        arrivalRadiusRef.current = null;
 
         if (!riderPosition && storePosition) {
           markersRef.current.push(
@@ -246,6 +250,14 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
               map,
               position: storePosition,
               title: store?.name || "Store",
+              icon: {
+                path: google.maps.SymbolPath.CIRCLE,
+                fillColor: "#168447",
+                fillOpacity: 1,
+                scale: 8,
+                strokeColor: "#ffffff",
+                strokeWeight: 3,
+              },
               label: { text: "Shop", color: "#173b2b", fontWeight: "700" },
             })
           );
@@ -254,9 +266,28 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
           map,
           position: dropPosition,
           title: "Delivery address",
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE,
+            fillColor: "#168447",
+            fillOpacity: 1,
+            scale: 9,
+            strokeColor: "#ffffff",
+            strokeWeight: 3,
+          },
           label: { text: "You", color: "#173b2b", fontWeight: "700" },
         });
         markersRef.current.push(dropMarker);
+        arrivalRadiusRef.current = new google.maps.Circle({
+          map,
+          center: dropPosition,
+          radius: 10,
+          fillColor: "#168447",
+          fillOpacity: 0.18,
+          strokeColor: "#168447",
+          strokeOpacity: 0.9,
+          strokeWeight: 2,
+          clickable: false,
+        });
 
         if (riderPosition) {
           markersRef.current.push(
@@ -266,6 +297,14 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
               title: order.deliveryPersonName
                 ? `${order.deliveryPersonName} (Live)`
                 : "Delivery partner (Live)",
+              icon: {
+                path: google.maps.SymbolPath.CIRCLE,
+                fillColor: "#168447",
+                fillOpacity: 1,
+                scale: 8,
+                strokeColor: "#ffffff",
+                strokeWeight: 3,
+              },
               label: { text: "🏍️", fontSize: "20px" },
             })
           );
@@ -293,7 +332,17 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
         const bounds = new google.maps.LatLngBounds();
         bounds.extend(routeStart);
         bounds.extend(dropPosition);
-        map.fitBounds(bounds, 36);
+        const fitRouteBounds = (minimumZoom?: number) => {
+          map.fitBounds(bounds, 36);
+          if (minimumZoom === undefined) return;
+          google.maps.event.addListenerOnce(map, "idle", () => {
+            const currentZoom = map.getZoom();
+            if (currentZoom !== undefined && currentZoom < minimumZoom) {
+              map.setZoom(minimumZoom);
+            }
+          });
+        };
+        fitRouteBounds(order.arrivalNotifiedAt ? 19 : undefined);
         setMapReady(true);
 
         try {
@@ -313,7 +362,11 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
             if (Number.isFinite(data.distanceMeters)) {
               setDistanceKm((data.distanceMeters / 1000).toFixed(1));
             }
-            if (data.source === "osrm" && routeCoordinates) {
+            if (
+              data.source === "osrm" &&
+              routeCoordinates &&
+              !order.arrivalNotifiedAt
+            ) {
               routeLineRef.current = new Polyline({
                 map,
                 path: routeCoordinates.map(([lat, lng]) => ({
@@ -325,8 +378,13 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
               routeCoordinates.forEach(([lat, lng]) =>
                 bounds.extend({ lat, lng })
               );
-              map.fitBounds(bounds, 36);
-            } else {
+              fitRouteBounds(
+                Number.isFinite(data.distanceMeters) &&
+                  data.distanceMeters <= 250
+                  ? 18
+                  : undefined
+              );
+            } else if (!order.arrivalNotifiedAt) {
               setRouteWarning(
                 "Road route unavailable. Showing verified locations only."
               );
@@ -385,6 +443,7 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
     riderPosition?.lng,
     order.deliveryAddress,
     order.deliveryPersonName,
+    order.arrivalNotifiedAt,
     order.status,
     store?.name,
   ]);
@@ -394,7 +453,9 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
       if (mapRef.current) google.maps.event.clearInstanceListeners(mapRef.current);
       markersRef.current.forEach((marker) => marker.setMap(null));
       routeLineRef.current?.setMap(null);
+      arrivalRadiusRef.current?.setMap(null);
       mapRef.current = null;
+      arrivalRadiusRef.current = null;
     };
   }, []);
 
@@ -541,9 +602,18 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
                 Live GPS · {new Date(order.liveLocation.updatedAt).toLocaleTimeString("en-IN")}
               </div>
             )}
+            <div className="pointer-events-none absolute bottom-2 left-2 z-10 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-2.5 py-1.5 text-[10px] font-bold text-[#173b2b] shadow">
+              <span className="h-2 w-2 rounded-full bg-[#168447]/35 ring-1 ring-[#168447]" />
+              Arrival zone · 10 m
+            </div>
             {etaMinutes !== null && (
               <div className="pointer-events-none absolute top-2 right-2 z-10 rounded-full bg-[#168447] px-3 py-1.5 text-xs font-extrabold text-white shadow">
                 {etaMinutes} min
+              </div>
+            )}
+            {order.arrivalNotifiedAt && (
+              <div className="pointer-events-none absolute right-2 bottom-2 z-10 rounded-full bg-[#168447] px-3 py-1.5 text-xs font-extrabold text-white shadow">
+                Rider arrived
               </div>
             )}
           </div>

@@ -1,6 +1,13 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 import {
   Home,
@@ -101,6 +108,25 @@ type AccountSubTab =
   | "payments"
   | "support";
 
+const NAV_SECTIONS: NavSection[] = [
+  "home",
+  "categories",
+  "search",
+  "offers",
+  "cart",
+  "orders",
+  "account",
+];
+const ACCOUNT_SUB_TABS: AccountSubTab[] = [
+  "profile",
+  "addresses",
+  "wishlist",
+  "subscriptions",
+  "rewards",
+  "payments",
+  "support",
+];
+
 interface PaymentHistoryItem {
   orderId: string;
   orderNumber: string;
@@ -158,8 +184,9 @@ export default function CustomerShopPage() {
     refreshSession,
   } = useAppStore();
 
-  const [section, setSection] = useState<NavSection>("home");
-  const [accountTab, setAccountTab] = useState<AccountSubTab>("addresses");
+  const [section, setSectionState] = useState<NavSection>("home");
+  const [accountTab, setAccountTabState] =
+    useState<AccountSubTab>("addresses");
   const [loading, setLoading] = useState(true);
   const [accountLoading, setAccountLoading] = useState(true);
 
@@ -175,7 +202,9 @@ export default function CustomerShopPage() {
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
   const [appInstalled, setAppInstalled] = useState(false);
   const [orders, setOrders] = useState<DeliveryOrder[]>([]);
-  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [selectedOrderId, setSelectedOrderIdState] = useState<string | null>(
+    null
+  );
   const [ratingDrafts, setRatingDrafts] = useState<
     Record<
       string,
@@ -265,11 +294,57 @@ export default function CustomerShopPage() {
   const cartFeedbackTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const lastToastRef = useRef<{ message: string; timestamp: number } | null>(null);
+  const navigationRestoredRef = useRef(false);
+  const previousArrivalOrderIdsRef = useRef<Set<string> | null>(null);
   const autoLocationRequestRef = useRef(false);
   const deliveryAddressInitializedRef = useRef(false);
   const restoredCartUserRef = useRef<string | null>(null);
 
-  const showToast = (toast: string) => {
+  const replaceShopNavigation = (
+    update: (params: URLSearchParams) => void
+  ) => {
+    if (typeof window === "undefined" || !navigationRestoredRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    update(params);
+    const query = params.toString();
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`
+    );
+  };
+
+  const setSection = (nextSection: NavSection) => {
+    setSectionState(nextSection);
+    replaceShopNavigation((params) => {
+      if (nextSection === "home") params.delete("section");
+      else params.set("section", nextSection);
+      if (nextSection !== "orders") params.delete("orderId");
+      if (nextSection !== "account") params.delete("tab");
+    });
+  };
+
+  const setSelectedOrderId = (orderId: string | null) => {
+    setSelectedOrderIdState(orderId);
+    replaceShopNavigation((params) => {
+      if (orderId) {
+        params.set("section", "orders");
+        params.set("orderId", orderId);
+      } else {
+        params.delete("orderId");
+      }
+    });
+  };
+
+  const setAccountTab = (nextTab: AccountSubTab) => {
+    setAccountTabState(nextTab);
+    replaceShopNavigation((params) => {
+      if (nextTab === "addresses") params.delete("tab");
+      else params.set("tab", nextTab);
+    });
+  };
+
+  const showToast = useCallback((toast: string) => {
     const now = Date.now();
     if (
       lastToastRef.current?.message === toast &&
@@ -286,7 +361,49 @@ export default function CustomerShopPage() {
       setToastMessage("");
       toastTimerRef.current = null;
     }, 5000);
-  };
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const requestedSection = params.get("section");
+    const restoredSection =
+      requestedSection && NAV_SECTIONS.includes(requestedSection as NavSection)
+        ? (requestedSection as NavSection)
+        : "home";
+    const requestedTab = params.get("tab");
+
+    setSectionState(restoredSection);
+    setSelectedOrderIdState(
+      restoredSection === "orders" ? params.get("orderId") : null
+    );
+    setAccountTabState(
+      requestedTab && ACCOUNT_SUB_TABS.includes(requestedTab as AccountSubTab)
+        ? (requestedTab as AccountSubTab)
+        : "addresses"
+    );
+    setOnlyOffers(restoredSection === "offers");
+    navigationRestoredRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (user?.role !== "customer" || accountLoading) return;
+    const arrivedOrderIds = new Set(
+      orders
+        .filter((order) => Boolean(order.arrivalNotifiedAt))
+        .map((order) => order.id)
+    );
+    const previousIds = previousArrivalOrderIdsRef.current;
+    if (previousIds) {
+      for (const order of orders) {
+        if (order.arrivalNotifiedAt && !previousIds.has(order.id)) {
+          showToast(
+            `Your delivery partner has arrived for order ${order.orderNumber}.`
+          );
+        }
+      }
+    }
+    previousArrivalOrderIdsRef.current = arrivedOrderIds;
+  }, [accountLoading, orders, showToast, user?.role]);
 
   useEffect(() => {
     if (user?.name) setProfileName(user.name);

@@ -1565,9 +1565,34 @@ describe("Phase 3: Multi-Store Management, Radius & Fee Configuration", () => {
       action: "advance",
       nextStatus: "out_for_delivery",
     });
-    const arrivedOrder = updateDeliveryOrderInState(state, rider, {
+    const arrivalZoneOutside = updateDeliveryLiveLocationInState(state, rider, {
       orderId: paidOrder.id,
-      action: "arrived",
+      latitude: paidOrder.customerLocation!.latitude + 0.00011,
+      longitude: paidOrder.customerLocation!.longitude,
+      accuracyMeters: 5,
+    });
+    assert.equal(arrivalZoneOutside.arrivalNotifiedAt, undefined);
+    assert.throws(
+      () =>
+        updateDeliveryOrderInState(state, rider, {
+          orderId: paidOrder.id,
+          action: "arrived",
+        }),
+      /within 10 m/
+    );
+
+    const inaccurateArrival = updateDeliveryLiveLocationInState(state, rider, {
+      orderId: paidOrder.id,
+      latitude: paidOrder.customerLocation!.latitude + 0.00005,
+      longitude: paidOrder.customerLocation!.longitude,
+      accuracyMeters: 15,
+    });
+    assert.equal(inaccurateArrival.arrivalNotifiedAt, undefined);
+    const arrivedOrder = updateDeliveryLiveLocationInState(state, rider, {
+      orderId: paidOrder.id,
+      latitude: paidOrder.customerLocation!.latitude + 0.00005,
+      longitude: paidOrder.customerLocation!.longitude,
+      accuracyMeters: 5,
     });
     assert.ok(arrivedOrder.arrivalNotifiedAt);
     assert.match(describeOrderMilestone(arrivedOrder).title, /has arrived/);

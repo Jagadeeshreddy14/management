@@ -1621,6 +1621,27 @@ export function updateDeliveryLiveLocationInState(
     updatedAt: now,
   };
   order.updatedAt = now;
+  const distanceToCustomerKm = getDistanceKm(
+    order.liveLocation,
+    order.customerLocation
+  );
+  if (
+    user.role === "delivery_person" &&
+    order.deliveryPersonId === user.id &&
+    order.status === "out_for_delivery" &&
+    !order.arrivalNotifiedAt &&
+    distanceToCustomerKm !== null &&
+    distanceToCustomerKm <= 0.01 &&
+    (input.accuracyMeters === undefined || input.accuracyMeters <= 10)
+  ) {
+    order.arrivalNotifiedAt = now;
+    order.statusHistory.push({
+      status: "out_for_delivery",
+      note: "Delivery partner entered the 10 m customer arrival zone",
+      updatedBy: user.name,
+      timestamp: now,
+    });
+  }
   return order;
 }
 
@@ -2376,10 +2397,25 @@ export function updateDeliveryOrderInState(
     if (order.arrivalNotifiedAt) {
       throw new HttpError(409, "The customer has already been notified that you arrived");
     }
+    const distanceToCustomerKm = getDistanceKm(
+      order.liveLocation,
+      order.customerLocation
+    );
+    if (
+      distanceToCustomerKm === null ||
+      distanceToCustomerKm > 0.01 ||
+      (order.liveLocation?.accuracyMeters !== undefined &&
+        order.liveLocation.accuracyMeters > 10)
+    ) {
+      throw new HttpError(
+        400,
+        "You must be within 10 m of the customer with accurate GPS before notifying arrival"
+      );
+    }
     order.arrivalNotifiedAt = now;
     order.statusHistory.push({
       status: "out_for_delivery",
-      note: "Delivery person arrived at the customer location",
+      note: "Delivery person arrived within the 10 m customer arrival zone",
       updatedBy: user.name,
       timestamp: now,
     });

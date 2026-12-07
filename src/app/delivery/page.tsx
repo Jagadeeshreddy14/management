@@ -626,16 +626,10 @@ export default function DeliveryPortalPage() {
                                 Customer notified that you arrived
                               </div>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void runAction({ orderId: ord.id, action: "arrived" })
-                                }
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800"
-                              >
+                              <div className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
                                 <MapPin className="h-4 w-4" />
-                                I’ve arrived — notify customer
-                              </button>
+                                Customer auto-notified within 10 m
+                              </div>
                             )
                           )}
                           {ord.paymentMethod === "prepaid_online" ? (
