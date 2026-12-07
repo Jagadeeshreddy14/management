@@ -25,18 +25,44 @@ import type { DeliveryOrder, SafeUser, StoreBranch } from "@/types/domain";
 import { LiveDeliveryMapModal } from "@/components/LiveDeliveryMapModal";
 import { RiderNavigationMap } from "@/components/RiderNavigationMap";
 
-function compressPickupImage(file: File): Promise<string> {
-  return createImageBitmap(file).then((bitmap) => {
-    const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Could not prepare the pickup photo");
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+async function compressPickupImage(file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) {
+    throw new Error("Choose an image file for pickup proof");
+  }
+
+  const bitmap = await createImageBitmap(file);
+  try {
+    let maxDimension = 1280;
+    let quality = 0.78;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const scale = Math.min(
+        1,
+        maxDimension / Math.max(bitmap.width, bitmap.height)
+      );
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Could not prepare the pickup photo");
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+      const dataUrl = canvas.toDataURL("image/jpeg", quality);
+      const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+      const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+      const imageBytes = Math.floor((base64.length * 3) / 4) - padding;
+      if (imageBytes <= 500_000) return dataUrl;
+
+      if (quality > 0.5) {
+        quality -= 0.1;
+      } else {
+        maxDimension = Math.round(maxDimension * 0.85);
+        quality = 0.72;
+      }
+    }
+    throw new Error("Photo is too large to upload. Please take another photo.");
+  } finally {
     bitmap.close();
-    return canvas.toDataURL("image/jpeg", 0.76);
-  });
+  }
 }
 
 function googleMapsDirectionsUrl(
@@ -163,16 +189,47 @@ export default function DeliveryPortalPage() {
     pickupProofImages?: string[];
   }) => {
     setMessage("");
-    const res = await fetch("/api/delivery/orders", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setMessage(data.error || "Action failed");
+    let res: Response;
+    type DeliveryActionResponse = {
+      order?: DeliveryOrder;
+      emailNotification?: { message?: string };
+      error?: string;
+    };
+    let data: DeliveryActionResponse | null;
+    try {
+      res = await fetch("/api/delivery/orders", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      data = (await res.json().catch(() => null)) as DeliveryActionResponse | null;
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Could not connect to save the delivery update"
+      );
       return false;
     }
+    if (!res.ok) {
+      setMessage(
+        data?.error ||
+          (res.status === 413
+            ? "Pickup photos are too large. Choose fewer or smaller photos and try again."
+            : `Action failed (${res.status}). Please try again.`)
+      );
+      return false;
+    }
+    if (!data?.order) {
+      setMessage("The server did not confirm the delivery update. Please refresh and try again.");
+      return false;
+    }
+    const updatedOrder = data.order;
+    setOrders((current) =>
+      current.map((order) =>
+        order.id === updatedOrder.id ? { ...order, ...updatedOrder } : order
+      )
+    );
     if (
       (payload.action === "deliver" || payload.action === "fail") &&
       sharingOrderId === payload.orderId
@@ -196,7 +253,11 @@ export default function DeliveryPortalPage() {
         ? `${baseMsg} ${data.emailNotification.message}`
         : baseMsg
     );
-    await loadDeliveryOrders();
+    try {
+      await loadDeliveryOrders();
+    } catch (error) {
+      console.warn("Delivery action succeeded, but order refresh failed", error);
+    }
     return true;
   };
 
@@ -226,6 +287,10 @@ export default function DeliveryPortalPage() {
 
   const uploadPickupProof = async (orderId: string, files: FileList | null) => {
     if (!files?.length) return;
+    if (files.length > 3) {
+      setMessage("Select no more than 3 pickup photos at a time.");
+      return;
+    }
     setUploadingProofForOrder(orderId);
     try {
       const images = await Promise.all(

@@ -48,6 +48,8 @@ import {
 import { getFirestoreStateDocumentPath } from "@/lib/server/repository";
 import { getApplicationOrigin } from "@/lib/server/application-origin";
 import { registerSchema } from "@/lib/validation/schemas";
+import { getCloudinaryClient } from "@/lib/server/cloudinary-client";
+import { v2 as cloudinary } from "cloudinary";
 import { NextRequest } from "next/server";
 import { GET as searchLocation } from "@/app/api/location/search/route";
 import {
@@ -85,6 +87,35 @@ describe("Application origin", () => {
       else process.env.APP_BASE_URL = previousAppBaseUrl;
       if (previousRenderUrl === undefined) delete process.env.RENDER_EXTERNAL_URL;
       else process.env.RENDER_EXTERNAL_URL = previousRenderUrl;
+    }
+  });
+});
+
+describe("Cloudinary delivery photo configuration", () => {
+  it("supports the standard CLOUDINARY_URL deployment variable", () => {
+    const previousUrl = process.env.CLOUDINARY_URL;
+    const previousCloudName = process.env.CLOUDINARY_CLOUD_NAME;
+    const previousApiKey = process.env.CLOUDINARY_API_KEY;
+    const previousApiSecret = process.env.CLOUDINARY_API_SECRET;
+    process.env.CLOUDINARY_URL =
+      "cloudinary://test-api-key:test-api-secret@test-cloud";
+    delete process.env.CLOUDINARY_CLOUD_NAME;
+    delete process.env.CLOUDINARY_API_KEY;
+    delete process.env.CLOUDINARY_API_SECRET;
+
+    try {
+      const client = getCloudinaryClient();
+      assert.equal(client?.config().cloud_name, "test-cloud");
+    } finally {
+      if (previousUrl === undefined) delete process.env.CLOUDINARY_URL;
+      else process.env.CLOUDINARY_URL = previousUrl;
+      if (previousCloudName === undefined) delete process.env.CLOUDINARY_CLOUD_NAME;
+      else process.env.CLOUDINARY_CLOUD_NAME = previousCloudName;
+      if (previousApiKey === undefined) delete process.env.CLOUDINARY_API_KEY;
+      else process.env.CLOUDINARY_API_KEY = previousApiKey;
+      if (previousApiSecret === undefined) delete process.env.CLOUDINARY_API_SECRET;
+      else process.env.CLOUDINARY_API_SECRET = previousApiSecret;
+      cloudinary.config(true);
     }
   });
 });

@@ -2976,7 +2976,13 @@ export default function CustomerShopPage() {
                     selectedOrder.status
                   ) && (
                     <LiveOrderTrackerCard
+                      key={selectedOrder.id}
                       order={selectedOrder}
+                      onArrivalNotified={() =>
+                        showToast(
+                          `Your delivery partner has arrived for order ${selectedOrder.orderNumber}.`
+                        )
+                      }
                       store={
                         orderStores.find(
                           (store) => store.id === selectedOrder.storeId

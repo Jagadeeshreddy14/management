@@ -34,7 +34,15 @@ function explainCloudinaryError(error: unknown, action: string): HttpError {
 
 function getBucket() {
   const admin = getFirebaseAdmin();
-  if (!admin) return null;
+  if (!admin) {
+    if (process.env.NODE_ENV === "production") {
+      throw new HttpError(
+        503,
+        "Durable delivery photo storage is not configured. Set CLOUDINARY_URL (or all three Cloudinary credentials) or configure Firebase Admin Storage."
+      );
+    }
+    return null;
+  }
 
   const bucketName =
     process.env.FIREBASE_STORAGE_BUCKET?.trim() ||

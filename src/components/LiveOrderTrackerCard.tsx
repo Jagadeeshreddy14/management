@@ -12,7 +12,7 @@ import {
   CircleCheck,
 } from "lucide-react";
 import { loadGoogleMapsLibraries } from "@/lib/google-maps-loader";
-import type { DeliveryOrder, StoreBranch } from "@/types/domain";
+import type { DeliveryOrder, LiveGpsLocation, StoreBranch } from "@/types/domain";
 
 const TRACK_STAGES = [
   { label: "Placed", statuses: ["placed", "confirmed"] },
@@ -51,7 +51,7 @@ function formatTimelineTime(value?: string): string {
 }
 
 function isValidCoordinates(
-  location?: { latitude?: number; longitude?: number }
+  location?: { latitude?: number; longitude?: number } | null
 ): location is { latitude: number; longitude: number } {
   const { latitude, longitude } = location ?? {};
   return (
@@ -89,17 +89,37 @@ function isValidRouteCoordinates(value: unknown): value is [number, number][] {
 interface LiveOrderTrackerCardProps {
   order: DeliveryOrder;
   store?: StoreBranch;
+  onArrivalNotified?: () => void;
 }
 
-export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps) {
+export function LiveOrderTrackerCard({
+  order,
+  store,
+  onArrivalNotified,
+}: LiveOrderTrackerCardProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<google.maps.Map | null>(null);
   const markersRef = useRef<google.maps.Marker[]>([]);
+  const riderMarkerRef = useRef<google.maps.Marker | null>(null);
+  const shopMarkerRef = useRef<google.maps.Marker | null>(null);
   const routeLineRef = useRef<google.maps.Polyline | null>(null);
   const arrivalRadiusRef = useRef<google.maps.Circle | null>(null);
+  const lastFocusedRiderPositionRef = useRef<{ lat: number; lng: number } | null>(
+    null
+  );
+  const arrivalNotifiedAtRef = useRef<string | null>(
+    order.arrivalNotifiedAt ?? null
+  );
+  const onArrivalNotifiedRef = useRef(onArrivalNotified);
   const googleMapsApiKey =
     process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY?.trim() ?? "";
 
+  const [liveLocation, setLiveLocation] = useState<LiveGpsLocation | null>(
+    order.liveLocation ?? null
+  );
+  const [arrivalNotifiedAt, setArrivalNotifiedAt] = useState<string | null>(
+    order.arrivalNotifiedAt ?? null
+  );
   const [etaMinutes, setEtaMinutes] = useState<number | null>(null);
   const [distanceKm, setDistanceKm] = useState<string | null>(null);
   const [shouldLoadMap, setShouldLoadMap] = useState(false);
@@ -114,11 +134,14 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
   const storePosition = isValidCoordinates(store)
     ? { lat: store.latitude, lng: store.longitude }
     : null;
-  const riderPosition = isValidCoordinates(order.liveLocation)
+  const initialRiderPosition = isValidCoordinates(order.liveLocation)
     ? {
         lat: order.liveLocation.latitude,
         lng: order.liveLocation.longitude,
       }
+    : null;
+  const riderPosition = isValidCoordinates(liveLocation)
+    ? { lat: liveLocation.latitude, lng: liveLocation.longitude }
     : null;
   const dropPosition = isValidCoordinates(order.customerLocation)
     ? {
@@ -126,9 +149,119 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
         lng: order.customerLocation.longitude,
       }
     : null;
-  const routeStart = riderPosition ?? storePosition;
+  const routeStart = initialRiderPosition ?? storePosition;
   const hasRouteCoordinates = Boolean(routeStart && dropPosition);
   const currentStage = getStageIndex(order.status);
+
+  useEffect(() => {
+    onArrivalNotifiedRef.current = onArrivalNotified;
+  }, [onArrivalNotified]);
+
+  useEffect(() => {
+    if (!order.liveLocation) return;
+    setLiveLocation((current) => {
+      if (
+        !current ||
+        Date.parse(order.liveLocation!.updatedAt) >= Date.parse(current.updatedAt)
+      ) {
+        return order.liveLocation ?? null;
+      }
+      return current;
+    });
+  }, [order.id, order.liveLocation?.updatedAt]);
+
+  useEffect(() => {
+    if (!order.arrivalNotifiedAt || arrivalNotifiedAtRef.current) return;
+    arrivalNotifiedAtRef.current = order.arrivalNotifiedAt;
+    setArrivalNotifiedAt(order.arrivalNotifiedAt);
+    onArrivalNotifiedRef.current?.();
+  }, [order.arrivalNotifiedAt]);
+
+  useEffect(() => {
+    if (
+      !hasMap ||
+      !order.deliveryPersonId ||
+      !["assigned", "picked_up", "out_for_delivery"].includes(order.status)
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    let timeoutId: number | null = null;
+    let activeController: AbortController | null = null;
+    let hasLoggedError = false;
+
+    const refreshTracking = async () => {
+      const controller = new AbortController();
+      activeController = controller;
+
+      try {
+        const response = await fetch(
+          `/api/delivery/tracking?orderId=${encodeURIComponent(order.id)}`,
+          { cache: "no-store", signal: controller.signal }
+        );
+        if (!response.ok) {
+          if (!hasLoggedError) {
+            console.warn(
+              "Could not refresh delivery tracking",
+              response.status
+            );
+            hasLoggedError = true;
+          }
+          return;
+        }
+
+        hasLoggedError = false;
+        const data = (await response.json()) as {
+          liveLocation?: LiveGpsLocation | null;
+          arrivalNotifiedAt?: string | null;
+        };
+        if (cancelled) return;
+
+        if (
+          isValidCoordinates(data.liveLocation) &&
+          typeof data.liveLocation.updatedAt === "string"
+        ) {
+          setLiveLocation((current) => {
+            if (
+              !current ||
+              Date.parse(data.liveLocation!.updatedAt) >=
+                Date.parse(current.updatedAt)
+            ) {
+              return data.liveLocation ?? null;
+            }
+            return current;
+          });
+        }
+
+        if (data.arrivalNotifiedAt && !arrivalNotifiedAtRef.current) {
+          arrivalNotifiedAtRef.current = data.arrivalNotifiedAt;
+          setArrivalNotifiedAt(data.arrivalNotifiedAt);
+          onArrivalNotifiedRef.current?.();
+        }
+      } catch (error) {
+        if (
+          !cancelled &&
+          !(error instanceof Error && error.name === "AbortError") &&
+          !hasLoggedError
+        ) {
+          console.warn("Could not refresh delivery tracking", error);
+          hasLoggedError = true;
+        }
+      } finally {
+        if (!cancelled) {
+          timeoutId = window.setTimeout(refreshTracking, 2000);
+        }
+      }
+    };
+
+    void refreshTracking();
+    return () => {
+      cancelled = true;
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      activeController?.abort();
+    };
+  }, [hasMap, order.deliveryPersonId, order.id, order.status]);
 
   useEffect(() => {
     if (!hasMap || !routeStart || !dropPosition) {
@@ -230,37 +363,38 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
           new Map(mapContainerRef.current, {
             center: dropPosition,
             zoom: 14,
-            maxZoom: order.arrivalNotifiedAt ? 19 : 18,
+            maxZoom: arrivalNotifiedAt ? 19 : 18,
             mapTypeControl: false,
             streetViewControl: false,
             fullscreenControl: false,
           });
         mapRef.current = map;
-        map.setOptions({ maxZoom: order.arrivalNotifiedAt ? 19 : 18 });
+        map.setOptions({ maxZoom: arrivalNotifiedAt ? 19 : 18 });
         markersRef.current.forEach((marker) => marker.setMap(null));
         markersRef.current = [];
+        riderMarkerRef.current = null;
+        shopMarkerRef.current = null;
         routeLineRef.current?.setMap(null);
         routeLineRef.current = null;
         arrivalRadiusRef.current?.setMap(null);
         arrivalRadiusRef.current = null;
 
-        if (!riderPosition && storePosition) {
-          markersRef.current.push(
-            new Marker({
-              map,
-              position: storePosition,
-              title: store?.name || "Store",
-              icon: {
-                path: google.maps.SymbolPath.CIRCLE,
-                fillColor: "#168447",
-                fillOpacity: 1,
-                scale: 8,
-                strokeColor: "#ffffff",
-                strokeWeight: 3,
-              },
-              label: { text: "Shop", color: "#173b2b", fontWeight: "700" },
-            })
-          );
+        if (storePosition) {
+          shopMarkerRef.current = new Marker({
+            map: initialRiderPosition ? null : map,
+            position: storePosition,
+            title: store?.name || "Store",
+            icon: {
+              path: google.maps.SymbolPath.CIRCLE,
+              fillColor: "#168447",
+              fillOpacity: 1,
+              scale: 8,
+              strokeColor: "#ffffff",
+              strokeWeight: 3,
+            },
+            label: { text: "Shop", color: "#173b2b", fontWeight: "700" },
+          });
+          markersRef.current.push(shopMarkerRef.current);
         }
         const dropMarker = new Marker({
           map,
@@ -289,26 +423,24 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
           clickable: false,
         });
 
-        if (riderPosition) {
-          markersRef.current.push(
-            new Marker({
-              map,
-              position: riderPosition,
-              title: order.deliveryPersonName
-                ? `${order.deliveryPersonName} (Live)`
-                : "Delivery partner (Live)",
-              icon: {
-                path: google.maps.SymbolPath.CIRCLE,
-                fillColor: "#168447",
-                fillOpacity: 1,
-                scale: 8,
-                strokeColor: "#ffffff",
-                strokeWeight: 3,
-              },
-              label: { text: "🏍️", fontSize: "20px" },
-            })
-          );
-        }
+        riderMarkerRef.current = new Marker({
+          map: initialRiderPosition ? map : null,
+          position: initialRiderPosition ?? routeStart,
+          title: order.deliveryPersonName
+            ? `${order.deliveryPersonName} (Live)`
+            : "Delivery partner (Live)",
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE,
+            fillColor: "#168447",
+            fillOpacity: 1,
+            scale: 8,
+            strokeColor: "#ffffff",
+            strokeWeight: 3,
+          },
+          label: { text: "🏍️", fontSize: "20px" },
+        });
+        markersRef.current.push(riderMarkerRef.current);
+        lastFocusedRiderPositionRef.current = initialRiderPosition;
 
         const routeStyle: google.maps.PolylineOptions = {
           strokeColor: "#168447",
@@ -342,7 +474,7 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
             }
           });
         };
-        fitRouteBounds(order.arrivalNotifiedAt ? 19 : undefined);
+        fitRouteBounds(arrivalNotifiedAt ? 19 : undefined);
         setMapReady(true);
 
         try {
@@ -365,7 +497,7 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
             if (
               data.source === "osrm" &&
               routeCoordinates &&
-              !order.arrivalNotifiedAt
+              !arrivalNotifiedAt
             ) {
               routeLineRef.current = new Polyline({
                 map,
@@ -384,7 +516,7 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
                   ? 18
                   : undefined
               );
-            } else if (!order.arrivalNotifiedAt) {
+            } else if (!arrivalNotifiedAt) {
               setRouteWarning(
                 "Road route unavailable. Showing verified locations only."
               );
@@ -420,7 +552,7 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
         const map = mapRef.current;
         if (map && dropPosition) {
           google.maps.event.trigger(map, "resize");
-          map.setCenter(dropPosition);
+          map.panTo(lastFocusedRiderPositionRef.current ?? dropPosition);
         }
       });
       ro.observe(mapContainerRef.current);
@@ -435,18 +567,44 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
     hasRouteCoordinates,
     shouldLoadMap,
     googleMapsApiKey,
+    order.id,
     routeStart?.lat,
     routeStart?.lng,
     dropPosition?.lat,
     dropPosition?.lng,
-    riderPosition?.lat,
-    riderPosition?.lng,
     order.deliveryAddress,
     order.deliveryPersonName,
-    order.arrivalNotifiedAt,
+    arrivalNotifiedAt,
     order.status,
     store?.name,
   ]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const riderMarker = riderMarkerRef.current;
+    if (!mapReady || !map || !riderMarker) return;
+
+    if (!riderPosition) {
+      riderMarker.setMap(null);
+      shopMarkerRef.current?.setMap(map);
+      lastFocusedRiderPositionRef.current = null;
+      return;
+    }
+
+    riderMarker.setPosition(riderPosition);
+    riderMarker.setMap(map);
+    shopMarkerRef.current?.setMap(null);
+
+    const previousPosition = lastFocusedRiderPositionRef.current;
+    if (
+      !previousPosition ||
+      Math.abs(previousPosition.lat - riderPosition.lat) > 0.00005 ||
+      Math.abs(previousPosition.lng - riderPosition.lng) > 0.00005
+    ) {
+      map.panTo(riderPosition);
+      lastFocusedRiderPositionRef.current = riderPosition;
+    }
+  }, [mapReady, riderPosition?.lat, riderPosition?.lng]);
 
   useEffect(() => {
     return () => {
@@ -455,6 +613,8 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
       routeLineRef.current?.setMap(null);
       arrivalRadiusRef.current?.setMap(null);
       mapRef.current = null;
+      riderMarkerRef.current = null;
+      shopMarkerRef.current = null;
       arrivalRadiusRef.current = null;
     };
   }, []);
@@ -465,7 +625,7 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-xl font-extrabold tracking-tight text-[#173b2b] sm:text-2xl">
-              {order.arrivalNotifiedAt
+              {arrivalNotifiedAt
                 ? "Your delivery partner has arrived"
                 : etaMinutes !== null
                   ? `Arriving in ~${etaMinutes} min`
@@ -474,7 +634,7 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
                     : "Your order is being prepared"}
             </h2>
             <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-bold text-emerald-800">
-              {order.status === "out_for_delivery" || order.arrivalNotifiedAt
+              {order.status === "out_for_delivery" || arrivalNotifiedAt
                 ? "On the way"
                 : "On time"}
             </span>
@@ -485,7 +645,7 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
               : etaLoading
                 ? "Calculating your delivery estimate…"
                 : "Delivery estimate will appear when location is available"}
-            {order.liveLocation ? " · Live GPS" : ""}
+            {liveLocation ? " · Live GPS · 2-sec updates" : ""}
           </p>
         </div>
 
@@ -526,7 +686,7 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
         </div>
       )}
 
-      {order.arrivalNotifiedAt && (
+      {arrivalNotifiedAt && (
         <div
           role="status"
           className="flex items-start gap-2 border-b border-emerald-100 bg-emerald-50 px-4 py-3 text-xs text-emerald-900"
@@ -535,7 +695,7 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
           <span>
             Your delivery partner has arrived. Please meet them to receive your order.
             <span className="mt-1 block text-[10px] text-emerald-800/70">
-              Notified {new Date(order.arrivalNotifiedAt).toLocaleTimeString("en-IN")}
+              Notified {new Date(arrivalNotifiedAt).toLocaleTimeString("en-IN")}
             </span>
           </span>
         </div>
@@ -552,7 +712,7 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
             <span className="inline-flex items-center gap-2">
               <MapIcon className="h-4 w-4" />
               {showMap ? "Minimize map" : "View live map"}
-              {order.liveLocation && (
+              {liveLocation && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-[10px] text-emerald-700">
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-600" />
                   Live
@@ -596,10 +756,10 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
                 {routeWarning}
               </div>
             )}
-            {order.liveLocation && (
+            {liveLocation && (
               <div className="pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-[#168447] shadow-xs">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-[#168447]" />
-                Live GPS · {new Date(order.liveLocation.updatedAt).toLocaleTimeString("en-IN")}
+                Live GPS · {new Date(liveLocation.updatedAt).toLocaleTimeString("en-IN")}
               </div>
             )}
             <div className="pointer-events-none absolute bottom-2 left-2 z-10 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-2.5 py-1.5 text-[10px] font-bold text-[#173b2b] shadow">
@@ -611,7 +771,7 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
                 {etaMinutes} min
               </div>
             )}
-            {order.arrivalNotifiedAt && (
+            {arrivalNotifiedAt && (
               <div className="pointer-events-none absolute right-2 bottom-2 z-10 rounded-full bg-[#168447] px-3 py-1.5 text-xs font-extrabold text-white shadow">
                 Rider arrived
               </div>

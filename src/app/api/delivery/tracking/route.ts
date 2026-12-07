@@ -37,6 +37,7 @@ export async function GET(req: NextRequest) {
       orderId: order.id,
       status: order.status,
       liveLocation: order.liveLocation ?? null,
+      arrivalNotifiedAt: order.arrivalNotifiedAt ?? null,
     });
   } catch (err) {
     return handleApiError(err);
