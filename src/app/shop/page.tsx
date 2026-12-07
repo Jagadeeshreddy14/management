@@ -97,12 +97,14 @@ export default function CustomerShopPage() {
   const [section, setSection] = useState<NavSection>("home");
   const [accountTab, setAccountTab] = useState<AccountSubTab>("addresses");
   const [loading, setLoading] = useState(true);
+  const [accountLoading, setAccountLoading] = useState(true);
 
   const [products, setProducts] = useState<StorefrontProduct[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [branches, setBranches] = useState<StoreBranch[]>([]);
   const [orderStores, setOrderStores] = useState<StoreBranch[]>([]);
   const [business, setBusiness] = useState<Business | null>(null);
+  const [storefrontName, setStorefrontName] = useState("");
   const [installPrompt, setInstallPrompt] = useState<CustomerInstallPromptEvent | null>(null);
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
   const [appInstalled, setAppInstalled] = useState(false);
@@ -146,6 +148,8 @@ export default function CustomerShopPage() {
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [cartStep, setCartStep] = useState<1 | 2>(1);
   const [detailProduct, setDetailProduct] = useState<StorefrontProduct | null>(null);
+  const [subscriptionProduct, setSubscriptionProduct] =
+    useState<StorefrontProduct | null>(null);
   const [paymentSession, setPaymentSession] = useState<PaymentOrderSession | null>(null);
   const [subFreq, setSubFreq] = useState<"daily" | "weekly" | "monthly">("daily");
   const [subQty, setSubQty] = useState(1);
@@ -172,23 +176,55 @@ export default function CustomerShopPage() {
   const cartFeedbackTimerRef = useRef<number | null>(null);
   const autoLocationRequestRef = useRef(false);
   const deliveryAddressInitializedRef = useRef(false);
+  const restoredCartUserRef = useRef<string | null>(null);
+
+  const openLogin = () => {
+    if (Object.values(cart).some((quantity) => quantity > 0)) {
+      try {
+        localStorage.setItem("kirana-storefront-pending-cart", JSON.stringify(cart));
+      } catch {
+        setErrorMsg("Your cart could not be saved. Please try signing in again.");
+        return;
+      }
+    }
+    router.push("/login");
+  };
+
+  const navigateToSection = (nextSection: NavSection) => {
+    if (!user && (nextSection === "orders" || nextSection === "account")) {
+      openLogin();
+      return;
+    }
+    setSection(nextSection);
+  };
 
   const loadAll = async () => {
-    setLoading(true);
+    if (products.length === 0) setLoading(true);
+    setAccountLoading(true);
     try {
       const storeParam = activeStoreId
         ? `?storeId=${encodeURIComponent(activeStoreId)}`
         : "";
-      const [prodRes, ordRes, accRes] = await Promise.all([
-        fetch(`/api/storefront/products${storeParam}`, { cache: "no-store" }),
-        fetch("/api/storefront/orders", { cache: "no-store" }),
-        fetch("/api/storefront/account", { cache: "no-store" }),
-      ]);
+      const customerDataPromise =
+        user?.role === "customer"
+          ? Promise.all([
+              fetch("/api/storefront/orders", { cache: "no-store" }),
+              fetch("/api/storefront/account", { cache: "no-store" }),
+            ])
+          : Promise.resolve([null, null] as const);
+      const productsPath =
+        user?.role === "customer"
+          ? `/api/storefront/products${storeParam}`
+          : `/api/storefront/preview${storeParam}`;
+      const prodRes = await fetch(productsPath, {
+        cache: "no-store",
+      });
       if (prodRes.ok) {
         const p = await prodRes.json();
         setProducts(p.products ?? []);
         setCategories(p.categories ?? []);
         setBranches(p.branches ?? []);
+        if (p.business?.name) setStorefrontName(p.business.name);
         if (p.storeId && p.storeId !== activeStoreId) {
           setActiveStoreId(p.storeId);
         }
@@ -196,14 +232,16 @@ export default function CustomerShopPage() {
         const errData = await prodRes.json().catch(() => ({}));
         setErrorMsg(errData.error || "Unable to load store products.");
       }
-      if (ordRes.ok) {
+      setLoading(false);
+      const [ordRes, accRes] = await customerDataPromise;
+      if (ordRes?.ok) {
         const o = await ordRes.json();
         setOrders(o.orders ?? []);
         if (o.stores) setOrderStores(o.stores);
         if (o.business) setBusiness(o.business);
         if (o.invoicesByOrderId) setInvoicesByOrderId(o.invoicesByOrderId);
       }
-      if (accRes.ok) {
+      if (accRes?.ok) {
         const a = await accRes.json();
         setSavedAddresses(a.savedAddresses ?? []);
         setWishlistIds(a.wishlistProductIds ?? []);
@@ -226,8 +264,11 @@ export default function CustomerShopPage() {
           deliveryAddressInitializedRef.current = true;
         }
       }
+    } catch {
+      setErrorMsg("Network error while loading the store. Please try again.");
     } finally {
       setLoading(false);
+      setAccountLoading(false);
     }
   };
 
@@ -241,7 +282,32 @@ export default function CustomerShopPage() {
   useEffect(() => {
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeStoreId]);
+  }, [activeStoreId, user?.id, user?.role]);
+
+  useEffect(() => {
+    if (!user?.id || loading || restoredCartUserRef.current === user.id) return;
+    try {
+      const savedCart = localStorage.getItem("kirana-storefront-pending-cart");
+      if (savedCart) {
+        const parsed: unknown = JSON.parse(savedCart);
+        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+          const restored: Record<string, number> = {};
+          for (const [productId, rawQuantity] of Object.entries(parsed)) {
+            const product = products.find((candidate) => candidate.id === productId);
+            const quantity = Number(rawQuantity);
+            if (product && Number.isInteger(quantity) && quantity > 0) {
+              restored[productId] = Math.min(quantity, product.stockQuantity);
+            }
+          }
+          setCart((current) => ({ ...restored, ...current }));
+        }
+        localStorage.removeItem("kirana-storefront-pending-cart");
+      }
+    } catch {
+      setErrorMsg("Your saved cart could not be restored. Please add the items again.");
+    }
+    restoredCartUserRef.current = user.id;
+  }, [user?.id, loading, products]);
 
   useEffect(() => {
     const handleInstallPrompt = (event: Event) => {
@@ -309,7 +375,7 @@ export default function CustomerShopPage() {
   }, [section, loading]);
 
   useEffect(() => {
-    if (!user?.id) return;
+    if (user?.role !== "customer") return;
     const timer = setInterval(() => {
       fetch("/api/storefront/orders", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
@@ -320,7 +386,7 @@ export default function CustomerShopPage() {
         .catch(() => {});
     }, 10000);
     return () => clearInterval(timer);
-  }, [user?.id]);
+  }, [user?.id, user?.role]);
 
   const currentBranch = useMemo(
     () => branches.find((b) => b.id === activeStoreId) ?? branches[0] ?? null,
@@ -687,6 +753,10 @@ export default function CustomerShopPage() {
 
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) {
+      openLogin();
+      return;
+    }
     if (cartItems.length === 0) return;
 
     if (paymentMethod === "prepaid_online") {
@@ -778,6 +848,10 @@ export default function CustomerShopPage() {
   };
 
   const mutateAccount = async (payload: Record<string, unknown>) => {
+    if (!user) {
+      openLogin();
+      return false;
+    }
     setErrorMsg("");
     const res = await fetch("/api/storefront/account", {
       method: "POST",
@@ -796,7 +870,7 @@ export default function CustomerShopPage() {
   };
 
   const startSubscriptionCheckout = async () => {
-    if (!detailProduct) return;
+    if (!subscriptionProduct) return;
     if (deliveryAddress.trim().length < 5) {
       setErrorMsg("Enter a valid delivery address before subscribing.");
       return;
@@ -821,7 +895,7 @@ export default function CustomerShopPage() {
           storeId: activeStoreId || branches[0]?.id,
           deliveryZipcode: deliveryZipcode.trim(),
           customerLocation: customerLocation ?? undefined,
-          productId: detailProduct.id,
+          productId: subscriptionProduct.id,
           quantity: subQty,
           frequency: subFreq,
         }),
@@ -840,13 +914,13 @@ export default function CustomerShopPage() {
   };
 
   const completeSubscription = async (onlinePayment: VerifiedOnlinePayment) => {
-    if (!detailProduct) return;
+    if (!subscriptionProduct) return;
     setSubmitting(true);
     try {
       const ok = await mutateAccount({
         action: "create_subscription",
         storeId: activeStoreId || branches[0]?.id,
-        productId: detailProduct.id,
+        productId: subscriptionProduct.id,
         quantity: subQty,
         frequency: subFreq,
         deliveryAddress,
@@ -856,7 +930,7 @@ export default function CustomerShopPage() {
       });
       if (ok) {
         setPaymentSession(null);
-        setDetailProduct(null);
+        setSubscriptionProduct(null);
         setAccountTab("subscriptions");
         setSection("account");
         setMessage("First delivery paid. Subscription plan scheduled successfully.");
@@ -1272,6 +1346,8 @@ export default function CustomerShopPage() {
                     : "Outside Delivery Radius"
                   : submitting
                   ? "Placing Order…"
+                  : !user
+                  ? `Sign in to place order · ${formatINR(grandTotalPaise)}`
                   : `Place Order · ${formatINR(grandTotalPaise)}`}
               </button>
               <button
@@ -1383,7 +1459,7 @@ export default function CustomerShopPage() {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setSection(item.id)}
+                    onClick={() => navigateToSection(item.id)}
                     className={`kp-nav-link inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold transition ${
                       section === item.id
                         ? "bg-white text-[#173b2b]"
@@ -1527,23 +1603,27 @@ export default function CustomerShopPage() {
             <div className="relative shrink-0">
               <button
                 type="button"
-                onClick={() => setShowAccountMenu((open) => !open)}
+                onClick={() =>
+                  user
+                    ? setShowAccountMenu((open) => !open)
+                    : openLogin()
+                }
                 aria-expanded={showAccountMenu}
                 aria-label="Open account menu"
                 className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-[#202820] hover:bg-[#F4F7F4] sm:px-3"
               >
                 <User className="h-4 w-4 text-[#168447]" />
                 <span className="hidden sm:inline">
-                  {user?.name.split(" ")[0] || "Account"}
+                  {user?.name.split(" ")[0] || "Sign in"}
                 </span>
                 <ChevronDown className="hidden h-3.5 w-3.5 sm:block" />
               </button>
-              {showAccountMenu && (
+              {user && showAccountMenu && (
                 <div className="kp-modal-enter absolute right-0 z-40 mt-2 w-44 rounded-xl border border-slate-200 bg-white p-1.5 text-[#202820] shadow-lg">
                   <button
                     type="button"
                     onClick={() => {
-                      setSection("account");
+                      navigateToSection("account");
                       setShowAccountMenu(false);
                     }}
                     className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-[#F4F7F4]"
@@ -1681,7 +1761,7 @@ export default function CustomerShopPage() {
                             type="button"
                             onClick={() => {
                               setAccountTab("subscriptions");
-                              setSection("account");
+                              navigateToSection("account");
                             }}
                             className="kp-action rounded-full px-3 py-2.5 text-xs font-bold text-[#14532d] hover:bg-white/50"
                           >
@@ -2001,7 +2081,11 @@ export default function CustomerShopPage() {
             <h1 className="text-xl font-extrabold text-[#202820]">
               My Orders &amp; Live Delivery Tracking
             </h1>
-            {orders.length === 0 ? (
+            {accountLoading ? (
+              <div className="animate-pulse rounded-[14px] border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+                Loading your orders…
+              </div>
+            ) : orders.length === 0 ? (
               <div className="rounded-[14px] border border-slate-200 bg-white p-10 text-center text-xs text-slate-500">
                 You haven&apos;t placed any orders yet.
               </div>
@@ -2124,7 +2208,8 @@ export default function CustomerShopPage() {
 
         {/* My Account (Addresses, Wishlist, Subscriptions, Payments, Support) */}
         {section === "account" && (
-          <div className="space-y-4">
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+            <aside className="space-y-3">
             <div className="kp-motion-card flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:px-5">
               <div className="flex min-w-0 items-center gap-4">
                 <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[#e5f7e9] text-[#168447]">
@@ -2151,7 +2236,7 @@ export default function CustomerShopPage() {
               </button>
             </div>
 
-            <div className="flex gap-2 overflow-x-auto pb-1">
+            <div className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
               {(
                 [
                   { id: "addresses", label: "Saved Addresses", icon: MapPin },
@@ -2171,7 +2256,7 @@ export default function CustomerShopPage() {
                     key={t.id}
                     type="button"
                     onClick={() => setAccountTab(t.id)}
-                    className={`kp-action inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold transition ${
+                    className={`kp-action inline-flex w-full shrink-0 items-center justify-start gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition ${
                       accountTab === t.id
                         ? "bg-[#168447] text-white"
                         : "border border-slate-200 bg-white text-[#202820]"
@@ -2183,6 +2268,8 @@ export default function CustomerShopPage() {
                 );
               })}
             </div>
+            </aside>
+            <div className="min-w-0 space-y-4">
 
             {accountTab === "addresses" && (
               <div className="space-y-5">
@@ -2387,9 +2474,27 @@ export default function CustomerShopPage() {
 
             {accountTab === "subscriptions" && (
               <div className="space-y-3 rounded-[14px] border border-slate-200 bg-white p-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-[#202820]">
+                      Scheduled deliveries
+                    </h2>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Manage existing plans or create a recurring delivery.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={products.length === 0}
+                    onClick={() => setSubscriptionProduct(products[0] ?? null)}
+                    className="rounded-[10px] bg-[#168447] px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                  >
+                    Start a plan
+                  </button>
+                </div>
                 {subscriptions.length === 0 ? (
                   <p className="py-6 text-center text-slate-500">
-                    No active grocery subscriptions. Open any product to subscribe Daily, Weekly, or Monthly.
+                    No active grocery subscriptions yet.
                   </p>
                 ) : (
                   subscriptions.map((sub) => (
@@ -2497,7 +2602,7 @@ export default function CustomerShopPage() {
             {accountTab === "support" && (
               <div className="space-y-2 rounded-[14px] border border-slate-200 bg-white p-5 text-xs">
                 <h2 className="text-sm font-extrabold text-[#202820]">
-                  {business?.name || "Store"} Customer Support
+                  {business?.name || storefrontName || "Store"} Customer Support
                 </h2>
                 <p className="text-[#202820]/75">
                   Need help with an order, missing item, or subscription schedule? Reach our store desk directly.
@@ -2518,6 +2623,7 @@ export default function CustomerShopPage() {
                 </div>
               </div>
             )}
+            </div>
           </div>
         )}
       </main>
@@ -2527,7 +2633,7 @@ export default function CustomerShopPage() {
           <div className="grid gap-8 px-6 py-8 sm:px-8 lg:grid-cols-[1.2fr_1fr_1fr] lg:px-10">
             <div>
               <div className="text-lg font-extrabold">
-                {business?.name || "KiranaPro"}
+                {business?.name || storefrontName || "KiranaPro"}
               </div>
               <p className="mt-2 max-w-sm text-sm leading-relaxed text-emerald-50/75">
                 Fresh essentials, careful delivery, and friendly local service.
@@ -2586,7 +2692,7 @@ export default function CustomerShopPage() {
                 {appInstalled ? "App installed" : "Install customer app"}
               </button>
               <p className="mt-3 text-[11px] text-white/55">
-                © {new Date().getFullYear()} {business?.name || "KiranaPro"}. All rights reserved.
+                © {new Date().getFullYear()} {business?.name || storefrontName || "KiranaPro"}. All rights reserved.
               </p>
             </div>
           </div>
@@ -2705,7 +2811,7 @@ export default function CustomerShopPage() {
             <button
               key={item.id}
               type="button"
-              onClick={() => setSection(item.id)}
+              onClick={() => navigateToSection(item.id)}
               className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-bold ${
                 active ? "text-[#168447]" : "text-slate-500"
               }`}
@@ -2717,7 +2823,7 @@ export default function CustomerShopPage() {
         })}
       </nav>
 
-      {/* Product Details & Subscription Modal */}
+      {/* Product Details Modal */}
       {detailProduct && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3">
           <div className="kp-modal-enter w-full max-w-md rounded-[14px] bg-white p-5 shadow-xl">
@@ -2777,43 +2883,96 @@ export default function CustomerShopPage() {
               </button>
             </div>
 
-            {/* Quick Subscribe */}
-            <div className="mt-4 space-y-2 rounded-[12px] border border-slate-200 bg-[#F4F7F4] p-3 text-xs">
-              <div className="font-bold text-[#202820]">
-                Subscribe for Scheduled Delivery
+          </div>
+        </div>
+      )}
+
+      {subscriptionProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3">
+          <div className="kp-modal-enter w-full max-w-md space-y-4 rounded-[14px] bg-white p-5 shadow-xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-extrabold text-[#202820]">
+                  Start a scheduled delivery
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Pay for the first delivery now; future deliveries are scheduled.
+                </p>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setSubscriptionProduct(null)}
+                aria-label="Close subscription setup"
+                className="rounded-lg p-1 text-slate-400 hover:bg-[#F4F7F4]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <label className="block text-xs font-semibold text-slate-700">
+              Product
+              <select
+                value={subscriptionProduct.id}
+                onChange={(event) =>
+                  setSubscriptionProduct(
+                    products.find((product) => product.id === event.target.value) ??
+                      null
+                  )
+                }
+                className="mt-1.5 w-full rounded-[8px] border border-slate-300 bg-white px-3 py-2.5 text-sm"
+              >
+                {products.map((product) => (
+                  <option key={product.id} value={product.id}>
+                    {product.name} · {formatINR(product.sellingPricePaise)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-xs font-semibold text-slate-700">
+                Frequency
                 <select
                   value={subFreq}
-                  onChange={(e) =>
-                    setSubFreq(e.target.value as "daily" | "weekly" | "monthly")
+                  onChange={(event) =>
+                    setSubFreq(
+                      event.target.value as "daily" | "weekly" | "monthly"
+                    )
                   }
-                  className="rounded-[8px] border border-slate-300 bg-white px-2 py-1.5 font-semibold"
+                  className="mt-1.5 w-full rounded-[8px] border border-slate-300 bg-white px-2 py-2.5"
                 >
                   <option value="daily">Daily</option>
                   <option value="weekly">Weekly</option>
                   <option value="monthly">Monthly</option>
                 </select>
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                Quantity
                 <input
                   type="number"
                   min={1}
                   value={subQty}
-                  onChange={(e) => setSubQty(Math.max(1, Number(e.target.value) || 1))}
-                  className="rounded-[8px] border border-slate-300 bg-white px-2 py-1.5 font-bold"
+                  onChange={(event) =>
+                    setSubQty(Math.max(1, Number(event.target.value) || 1))
+                  }
+                  className="mt-1.5 w-full rounded-[8px] border border-slate-300 bg-white px-2 py-2.5"
                 />
-              </div>
-              <p className="text-[11px] text-slate-600">
-                Pay {formatINR(detailProduct.sellingPricePaise * subQty)} now for the first delivery. Future deliveries are not automatically placed or charged.
-              </p>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={startSubscriptionCheckout}
-                className="w-full rounded-[10px] border border-[#168447] bg-white py-2 font-bold text-[#168447] hover:bg-[#168447] hover:text-white disabled:opacity-50"
-              >
-                {submitting ? "Starting checkout…" : `Pay & Start ${subFreq.toUpperCase()} Plan`}
-              </button>
+              </label>
             </div>
+            <p className="text-xs text-slate-600">
+              First delivery:{" "}
+              <strong className="text-[#202820]">
+                {formatINR(subscriptionProduct.sellingPricePaise * subQty)}
+              </strong>
+            </p>
+            <button
+              type="button"
+              disabled={submitting || subscriptionProduct.stockQuantity < subQty}
+              onClick={startSubscriptionCheckout}
+              className="w-full rounded-[10px] bg-[#168447] py-2.5 text-sm font-bold text-white hover:bg-[#126b39] disabled:opacity-50"
+            >
+              {submitting
+                ? "Starting checkout…"
+                : `Pay & Start ${subFreq.toUpperCase()} Plan`}
+            </button>
           </div>
         </div>
       )}

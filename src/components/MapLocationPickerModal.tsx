@@ -14,6 +14,10 @@ import {
   getDistanceKm,
   isDeliveryLocationServiceable,
 } from "@/lib/delivery-coverage";
+import {
+  loadGoogleMapsLibraries,
+  loadGoogleMapsPlacesLibrary,
+} from "@/lib/google-maps-loader";
 
 interface SearchResult {
   displayName: string;
@@ -21,49 +25,6 @@ interface SearchResult {
   areaName: string;
   placeType: string;
   googlePrediction: google.maps.places.PlacePrediction;
-}
-
-type GoogleMapsLoader = typeof import("@googlemaps/js-api-loader");
-type GoogleMapsLibraries = {
-  Map: typeof google.maps.Map;
-  Marker: typeof google.maps.Marker;
-};
-
-let googleMapsLoaderPromise: Promise<GoogleMapsLoader> | null = null;
-let googleMapsLibrariesPromise: Promise<GoogleMapsLibraries> | null = null;
-let googleMapsPlacesLibraryPromise: Promise<google.maps.PlacesLibrary> | null = null;
-
-function loadGoogleMapsLoader(apiKey: string) {
-  if (!googleMapsLoaderPromise) {
-    googleMapsLoaderPromise = import("@googlemaps/js-api-loader").then((loader) => {
-      loader.setOptions({ key: apiKey, v: "weekly" });
-      return loader;
-    });
-  }
-  return googleMapsLoaderPromise;
-}
-
-function loadGoogleMapsLibraries(apiKey: string) {
-  if (!googleMapsLibrariesPromise) {
-    googleMapsLibrariesPromise = (async () => {
-      const { importLibrary } = await loadGoogleMapsLoader(apiKey);
-      const [mapsLibrary, markerLibrary] = await Promise.all([
-        importLibrary("maps"),
-        importLibrary("marker"),
-      ]);
-      return { Map: mapsLibrary.Map, Marker: markerLibrary.Marker };
-    })();
-  }
-  return googleMapsLibrariesPromise;
-}
-
-function loadGoogleMapsPlacesLibrary(apiKey: string) {
-  if (!googleMapsPlacesLibraryPromise) {
-    googleMapsPlacesLibraryPromise = loadGoogleMapsLoader(apiKey).then(({ importLibrary }) =>
-      importLibrary("places")
-    );
-  }
-  return googleMapsPlacesLibraryPromise;
 }
 
 interface MapLocationPickerModalProps {

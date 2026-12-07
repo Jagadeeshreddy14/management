@@ -49,6 +49,14 @@ const deliveryActionSchema = z.object({
     .optional(),
 });
 
+function handleDeliveryOrdersError(error: unknown, method: "GET" | "PATCH") {
+  const response = handleApiError(error);
+  if (response.status >= 500) {
+    console.error(`${method} /api/delivery/orders failed:`, error);
+  }
+  return response;
+}
+
 export async function GET() {
   try {
     const state = await getDatabaseState();
@@ -87,7 +95,7 @@ export async function GET() {
 
     return NextResponse.json({ orders, riders, stores });
   } catch (err) {
-    return handleApiError(err);
+    return handleDeliveryOrdersError(err, "GET");
   }
 }
 
@@ -218,6 +226,6 @@ export async function PATCH(req: NextRequest) {
       emailNotification,
     });
   } catch (err) {
-    return handleApiError(err);
+    return handleDeliveryOrdersError(err, "PATCH");
   }
 }

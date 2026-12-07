@@ -88,6 +88,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     pathname === "/forgot-password" ||
     pathname === "/reset-password" ||
     pathname === "/initial-admin-setup";
+  const isPublicShopPage = pathname === "/shop";
 
   useEffect(() => {
     refreshSession();
@@ -126,14 +127,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [refreshSession, refreshQueueCount, setOnline, runAutoSync]);
 
   useEffect(() => {
-    if (!loading && !user && !isAuthPage) {
-      router.replace("/login");
+    if (!loading && !user && !isAuthPage && !isPublicShopPage) {
+      router.replace(pathname === "/" ? "/shop" : "/login");
       return;
     }
     if (!loading && user && !isAuthPage && !canAccessRoute(user.role, pathname)) {
       router.replace(getDefaultRouteForRole(user.role));
     }
-  }, [loading, user, isAuthPage, pathname, router]);
+  }, [loading, user, isAuthPage, isPublicShopPage, pathname, router]);
 
   if (isAuthPage) {
     return (
@@ -143,7 +144,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (loading || !user) {
+  if (!user && isPublicShopPage) {
+    return (
+      <div key={pathname} className="min-h-screen bg-[#f7f6ef] text-[#202820]">
+        {children}
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-9 w-9 animate-spin rounded-full border-4 border-teal-700 border-t-transparent" />
+          <p className="text-sm font-medium text-slate-600">Loading KiranaPro workspace…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50">
         <div className="flex flex-col items-center gap-3">

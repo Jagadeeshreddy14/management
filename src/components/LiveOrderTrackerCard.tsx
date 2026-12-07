@@ -10,7 +10,7 @@ import {
   MapPin,
   Store,
 } from "lucide-react";
-import type LType from "leaflet";
+import { loadGoogleMapsLibraries } from "@/lib/google-maps-loader";
 import type { DeliveryOrder, DeliveryOrderStatus, StoreBranch } from "@/types/domain";
 
 const TRACK_STAGES: Array<{
@@ -40,11 +40,19 @@ interface LiveOrderTrackerCardProps {
 
 export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<LType.Map | null>(null);
-  const layerGroupRef = useRef<LType.LayerGroup | null>(null);
+  const mapRef = useRef<google.maps.Map | null>(null);
+  const markersRef = useRef<google.maps.Marker[]>([]);
+  const routeLineRef = useRef<google.maps.Polyline | null>(null);
+  const googleMapsApiKey =
+    process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY?.trim() ?? "";
 
   const [etaMinutes, setEtaMinutes] = useState<number | null>(null);
   const [distanceKm, setDistanceKm] = useState<string | null>(null);
+  const [shouldLoadMap, setShouldLoadMap] = useState(false);
+  const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState("");
+  const [routeWarning, setRouteWarning] = useState("");
+  const hasMap = order.status !== "delivered" && order.status !== "cancelled";
 
   const storeLat = store?.latitude ?? 12.9784;
   const storeLon = store?.longitude ?? 77.6408;
@@ -54,112 +62,183 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
   const riderLon = order.liveLocation?.longitude ?? storeLon;
 
   useEffect(() => {
+    if (!hasMap) {
+      setShouldLoadMap(false);
+      setMapReady(false);
+      if (mapRef.current) {
+        google.maps.event.clearInstanceListeners(mapRef.current);
+        mapRef.current = null;
+      }
+      markersRef.current.forEach((marker) => marker.setMap(null));
+      markersRef.current = [];
+      routeLineRef.current?.setMap(null);
+      routeLineRef.current = null;
+      return;
+    }
+
+    const container = mapContainerRef.current;
+    if (!container) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setShouldLoadMap(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) {
+          setShouldLoadMap(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px" }
+    );
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [hasMap]);
+
+  useEffect(() => {
     let cancelled = false;
 
     const init = async () => {
-      if (!mapContainerRef.current) return;
-      const L = (await import("leaflet")).default;
-      if (cancelled || !mapContainerRef.current) return;
-
-      if (!mapRef.current) {
-        const map = L.map(mapContainerRef.current, {
-          center: [dropLat, dropLon],
-          zoom: 14,
-          zoomControl: true,
-        });
-        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-          attribution: "&copy; OpenStreetMap",
-          maxZoom: 19,
-        }).addTo(map);
-        mapRef.current = map;
-        layerGroupRef.current = L.layerGroup().addTo(map);
-      }
-
-      const map = mapRef.current;
-      const group = layerGroupRef.current!;
-      group.clearLayers();
-
-      // Store pin
-      const storeIcon = L.divIcon({
-        className: "pt-store-pin",
-        html: `<div style="padding:3px 7px;border-radius:8px;background:#202820;color:#fff;font-size:10px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);white-space:nowrap;">Pavan Store</div>`,
-        iconSize: [74, 22],
-        iconAnchor: [37, 11],
-      });
-      L.marker([storeLat, storeLon], { icon: storeIcon })
-        .addTo(group)
-        .bindPopup(store?.name || "Pavan Traders Store");
-
-      // Customer dropoff pin
-      const homeIcon = L.divIcon({
-        className: "pt-home-pin",
-        html: `<div style="padding:3px 8px;border-radius:9999px;background:#168447;color:#fff;font-size:10px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);white-space:nowrap;">Dropoff</div>`,
-        iconSize: [58, 22],
-        iconAnchor: [29, 11],
-      });
-      L.marker([dropLat, dropLon], { icon: homeIcon })
-        .addTo(group)
-        .bindPopup(order.deliveryAddress);
-
-      // Rider live pin
-      if (order.deliveryPersonName && order.status !== "delivered") {
-        const riderIcon = L.divIcon({
-          className: "pt-rider-pin",
-          html: `<div style="padding:4px 8px;border-radius:9999px;background:#F59E0B;color:#202820;font-size:10px;font-weight:800;border:2px solid #fff;box-shadow:0 3px 10px rgba(0,0,0,0.28);white-space:nowrap;">Rider Live</div>`,
-          iconSize: [76, 24],
-          iconAnchor: [38, 12],
-        });
-        L.marker([riderLat, riderLon], { icon: riderIcon })
-          .addTo(group)
-          .bindPopup(`${order.deliveryPersonName} (Live)`);
-      }
-
-      try {
-        const res = await fetch(
-          `/api/location/route?fromLat=${riderLat}&fromLon=${riderLon}&toLat=${dropLat}&toLon=${dropLon}`
+      if (!hasMap || !shouldLoadMap || !mapContainerRef.current) return;
+      if (!googleMapsApiKey) {
+        setMapError(
+          "Google Maps is not configured. Add NEXT_PUBLIC_GOOGLE_MAPS_API_KEY to the deployment and rebuild."
         );
-        if (!cancelled && res.ok) {
-          const data = await res.json();
-          const coords: [number, number][] = data.coordinates ?? [
-            [riderLat, riderLon],
-            [dropLat, dropLon],
-          ];
-          setEtaMinutes(Math.max(1, Math.round((data.durationSeconds || 300) / 60)));
-          setDistanceKm(((data.distanceMeters || 800) / 1000).toFixed(1));
+        return;
+      }
 
-          L.polyline(coords, {
-            color: "#168447",
-            weight: 4,
-            opacity: 0.9,
-            dashArray: "8 6",
-          }).addTo(group);
+      setMapReady(false);
+      setMapError("");
+      setRouteWarning("");
+      try {
+        const { Map, Marker, Polyline } = await loadGoogleMapsLibraries(
+          googleMapsApiKey
+        );
+        if (cancelled || !mapContainerRef.current) return;
 
-          const bounds = L.latLngBounds([
-            [storeLat, storeLon],
-            [riderLat, riderLon],
-            [dropLat, dropLon],
-            ...coords,
-          ]);
-          map.fitBounds(bounds, { padding: [36, 36] });
+        const map =
+          mapRef.current ??
+          new Map(mapContainerRef.current, {
+            center: { lat: dropLat, lng: dropLon },
+            zoom: 14,
+            mapTypeControl: false,
+            streetViewControl: false,
+            fullscreenControl: false,
+          });
+        mapRef.current = map;
+        markersRef.current.forEach((marker) => marker.setMap(null));
+        markersRef.current = [];
+        routeLineRef.current?.setMap(null);
+        routeLineRef.current = null;
+
+        const storeMarker = new Marker({
+          map,
+          position: { lat: storeLat, lng: storeLon },
+          title: store?.name || "Store",
+          label: { text: "Store", color: "#202820", fontWeight: "700" },
+        });
+        const dropMarker = new Marker({
+          map,
+          position: { lat: dropLat, lng: dropLon },
+          title: "Delivery address",
+          label: { text: "Home", color: "#168447", fontWeight: "700" },
+        });
+        markersRef.current.push(storeMarker, dropMarker);
+
+        if (order.deliveryPersonName) {
+          markersRef.current.push(
+            new Marker({
+              map,
+              position: { lat: riderLat, lng: riderLon },
+              title: "Delivery partner (Live)",
+              label: { text: "🏍️", fontSize: "20px" },
+            })
+          );
         }
-      } catch {
-        const bounds = L.latLngBounds([
-          [storeLat, storeLon],
+
+        const directCoordinates: [number, number][] = [
           [riderLat, riderLon],
           [dropLat, dropLon],
-        ]);
-        map.fitBounds(bounds, { padding: [36, 36] });
-      }
+        ];
+        routeLineRef.current = new Polyline({
+          map,
+          path: directCoordinates.map(([lat, lng]) => ({ lat, lng })),
+          strokeColor: "#168447",
+          strokeOpacity: 0.9,
+          strokeWeight: 4,
+        });
+        const bounds = new google.maps.LatLngBounds();
+        bounds.extend({ lat: storeLat, lng: storeLon });
+        bounds.extend({ lat: riderLat, lng: riderLon });
+        bounds.extend({ lat: dropLat, lng: dropLon });
+        map.fitBounds(bounds, 36);
+        setMapReady(true);
 
-      setTimeout(() => map.invalidateSize(), 150);
+        try {
+          const response = await fetch(
+            `/api/location/route?fromLat=${riderLat}&fromLon=${riderLon}&toLat=${dropLat}&toLon=${dropLon}`
+          );
+          if (cancelled) return;
+          if (response.ok) {
+            const data = await response.json();
+            const hasRoadRoute =
+              Array.isArray(data.coordinates) &&
+              data.coordinates.length > 1;
+            if (Number.isFinite(data.durationSeconds)) {
+              setEtaMinutes(Math.max(1, Math.round(data.durationSeconds / 60)));
+            }
+            if (Number.isFinite(data.distanceMeters)) {
+              setDistanceKm((data.distanceMeters / 1000).toFixed(1));
+            }
+            if (hasRoadRoute) {
+              routeLineRef.current?.setMap(null);
+              routeLineRef.current = new Polyline({
+                map,
+                path: data.coordinates.map(([lat, lng]: [number, number]) => ({
+                  lat,
+                  lng,
+                })),
+                strokeColor: "#168447",
+                strokeOpacity: 0.9,
+                strokeWeight: 4,
+              });
+              data.coordinates.forEach(([lat, lng]: [number, number]) =>
+                bounds.extend({ lat, lng })
+              );
+              map.fitBounds(bounds, 36);
+            } else {
+              setRouteWarning("Road directions are unavailable; showing a direct route.");
+            }
+          } else {
+            setRouteWarning("Road directions are unavailable; showing a direct route.");
+          }
+        } catch {
+          if (!cancelled) {
+            setRouteWarning("Road directions are unavailable; showing a direct route.");
+          }
+        }
+
+        if (cancelled) return;
+      } catch (error) {
+        if (cancelled) return;
+        console.error("Failed to load the live delivery map", error);
+        setMapError(
+          "Google Maps could not load. Check the API key, billing, Maps JavaScript API, and allowed website referrers."
+        );
+      }
     };
 
-    init();
+    void init();
 
     let ro: ResizeObserver | null = null;
     if (mapContainerRef.current && typeof ResizeObserver !== "undefined") {
       ro = new ResizeObserver(() => {
-        mapRef.current?.invalidateSize();
+        const map = mapRef.current;
+        if (map) {
+          google.maps.event.trigger(map, "resize");
+          map.setCenter({ lat: dropLat, lng: dropLon });
+        }
       });
       ro.observe(mapContainerRef.current);
     }
@@ -169,6 +248,9 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
       ro?.disconnect();
     };
   }, [
+    hasMap,
+    shouldLoadMap,
+    googleMapsApiKey,
     storeLat,
     storeLon,
     dropLat,
@@ -183,10 +265,10 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
 
   useEffect(() => {
     return () => {
-      if (mapRef.current) {
-        mapRef.current.remove();
-        mapRef.current = null;
-      }
+      if (mapRef.current) google.maps.event.clearInstanceListeners(mapRef.current);
+      markersRef.current.forEach((marker) => marker.setMap(null));
+      routeLineRef.current?.setMap(null);
+      mapRef.current = null;
     };
   }, []);
 
@@ -276,17 +358,42 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
 
       {/* Map + Stepper */}
       <div className="grid grid-cols-1 lg:grid-cols-12">
-        <div className="relative z-0 h-64 overflow-hidden bg-[#F4F7F4] lg:col-span-7 lg:h-72">
-          <div ref={mapContainerRef} className="h-full w-full" />
-          {order.liveLocation && (
-            <div className="pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-[#168447] shadow-xs">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-[#168447]" />
-              Live GPS · {new Date(order.liveLocation.updatedAt).toLocaleTimeString("en-IN")}
-            </div>
-          )}
-        </div>
+        {hasMap && (
+          <div className="relative z-0 h-64 overflow-hidden bg-[#F4F7F4] lg:col-span-7 lg:h-72">
+            <div ref={mapContainerRef} className="h-full w-full" />
+            {!shouldLoadMap && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs font-medium text-slate-500">
+                Google Maps loads when you view this order
+              </div>
+            )}
+            {shouldLoadMap && !mapReady && !mapError && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#F4F7F4]/80 text-xs font-medium text-slate-500">
+                Loading Google Maps…
+              </div>
+            )}
+            {mapError && (
+              <div
+                role="alert"
+                className="absolute inset-x-3 bottom-3 rounded-lg bg-white/95 px-3 py-2 text-[11px] font-medium text-rose-700 shadow"
+              >
+                {mapError}
+              </div>
+            )}
+            {mapReady && routeWarning && (
+              <div className="absolute right-2 bottom-2 rounded-lg bg-white/90 px-2.5 py-1.5 text-[10px] font-medium text-slate-600 shadow">
+                {routeWarning}
+              </div>
+            )}
+            {order.liveLocation && (
+              <div className="pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-[#168447] shadow-xs">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-[#168447]" />
+                Live GPS · {new Date(order.liveLocation.updatedAt).toLocaleTimeString("en-IN")}
+              </div>
+            )}
+          </div>
+        )}
 
-        <div className="flex flex-col justify-between space-y-4 p-4 lg:col-span-5">
+        <div className={`flex flex-col justify-between space-y-4 p-4 ${hasMap ? "lg:col-span-5" : "lg:col-span-12"}`}>
           <div>
             <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#202820]/60">
               Order Status Timeline
@@ -331,13 +438,17 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
           <div className="space-y-2 border-t border-slate-100 pt-3 text-xs">
             {order.deliveryPersonName ? (
               <div className="flex items-center justify-between rounded-[10px] bg-[#F4F7F4] p-2.5">
-                <div>
+                <div className="flex items-center gap-2">
+                  <span role="img" aria-label="Delivery rider" className="text-xl">
+                    🏍️
+                  </span>
+                  <div>
                   <div className="font-bold text-[#202820]">
-                    {order.deliveryPersonName}
+                    Delivery Partner
                   </div>
                   <div className="text-[11px] text-[#202820]/70">
-                    Delivery Partner
                     {order.vehicleNumber ? ` · ${order.vehicleNumber}` : ""}
+                  </div>
                   </div>
                 </div>
                 {order.deliveryPersonPhone && (
@@ -352,7 +463,7 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
             ) : (
               <div className="flex items-center gap-2 rounded-[10px] bg-[#F4F7F4] p-2.5 text-[#202820]/75">
                 <Clock className="h-4 w-4 text-[#F59E0B]" />
-                <span>Assigning nearest Pavan Traders rider…</span>
+                <span>Assigning a delivery partner…</span>
               </div>
             )}
 
