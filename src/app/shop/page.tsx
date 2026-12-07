@@ -462,6 +462,8 @@ export default function CustomerShopPage() {
   const deliveryRadiusKm = getDeliveryRadiusKm(
     currentBranch?.deliverySettings?.radiusKm
   );
+  const estimatedDeliveryMinutes =
+    currentBranch?.deliverySettings?.estimatedDeliveryMinutes ?? 30;
   const isLocationServiceable =
     customerDistanceKm !== null && customerDistanceKm <= deliveryRadiusKm;
 
@@ -1522,14 +1524,22 @@ export default function CustomerShopPage() {
               <button
                 type="button"
                 onClick={() => setShowMapPicker(true)}
-                className="hidden min-w-0 items-center gap-1.5 rounded-lg px-2 py-2 text-left text-xs font-semibold text-white hover:bg-white/10 lg:flex"
+                className="hidden min-w-0 items-center gap-1.5 rounded-lg px-2 py-2 text-left text-xs font-semibold text-white hover:bg-white/10 md:flex"
               >
-                <MapPin className="h-4 w-4 shrink-0" />
-                <span className="max-w-[150px] truncate">
-                  {deliveryAddress ||
-                    (customerLocation
-                      ? "Delivery location selected"
-                      : "Choose delivery location")}
+                <span className="flex min-w-0 max-w-[220px] flex-col gap-0.5">
+                  <span className="flex items-center gap-1.5 text-xl font-black leading-tight tracking-tight sm:text-2xl">
+                    <Clock className="h-5 w-5 shrink-0 text-amber-300" />
+                    ~{estimatedDeliveryMinutes} min
+                  </span>
+                  <span className="flex min-w-0 items-center gap-1 text-[10px] font-medium text-white/80">
+                    <MapPin className="h-3 w-3 shrink-0" />
+                    <span className="truncate">
+                      {deliveryAddress ||
+                        (customerLocation
+                          ? "Delivery location selected"
+                          : "Choose delivery location")}
+                    </span>
+                  </span>
                 </span>
                 <ChevronDown className="h-3.5 w-3.5 shrink-0" />
               </button>
@@ -1580,12 +1590,12 @@ export default function CustomerShopPage() {
               : "border-slate-200 bg-white"
           }`}
         >
-          <div className="mx-auto flex max-w-[1440px] items-center gap-2 px-3 py-2.5 sm:px-5">
+          <div className="mx-auto flex max-w-[1440px] items-center justify-end gap-2 px-3 py-2.5 sm:px-5 lg:justify-start">
             {isAccountLayout && (
               <button
                 type="button"
                 onClick={() => setShowMapPicker(true)}
-                className="hidden shrink-0 items-center gap-1.5 rounded-full px-2 py-2 text-xs font-semibold text-white hover:bg-white/10 lg:inline-flex"
+                className="hidden shrink-0 items-center gap-1.5 rounded-full px-2 py-2 text-xs font-semibold text-white hover:bg-white/10 md:inline-flex"
               >
                 <MapPin className="h-4 w-4" />
                 <span className="max-w-[150px] truncate">
@@ -1597,7 +1607,7 @@ export default function CustomerShopPage() {
                 <ChevronDown className="h-3.5 w-3.5" />
               </button>
             )}
-            <div className="relative hidden min-w-0 flex-1 lg:block">
+            <div className="relative min-w-0 flex-1">
               <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#168447]" />
               <input
                 ref={desktopSearchRef}
@@ -1620,21 +1630,6 @@ export default function CustomerShopPage() {
                 className="w-full rounded-full border border-slate-200 bg-[#F4F7F4] py-2.5 pr-4 pl-10 text-sm outline-none focus:border-[#168447] focus:bg-white"
               />
             </div>
-
-            {!isAccountLayout && branches.length > 0 && (
-              <select
-                value={activeStoreId}
-                onChange={(e) => setActiveStoreId(e.target.value)}
-                aria-label="Select store branch"
-                className="hidden min-w-0 max-w-[280px] flex-1 rounded-full border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-[#202820] md:block"
-              >
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-            )}
 
             <div className="relative shrink-0">
               <button
@@ -1747,19 +1742,27 @@ export default function CustomerShopPage() {
           </div>
         </div>
 
-        <div className="border-b border-slate-100 bg-white px-3 py-2 lg:hidden">
+        <div className="border-b border-slate-100 bg-white px-3 py-2 md:hidden">
           <div className="mb-2 flex items-center justify-between gap-2 text-xs">
             <button
               type="button"
               onClick={() => setShowMapPicker(true)}
-              className="flex min-w-0 items-center gap-1 font-bold text-[#202820]"
+              className="flex min-w-0 flex-1 items-center gap-2 font-bold text-[#202820]"
             >
-              <MapPin className="h-3.5 w-3.5 shrink-0 text-[#168447]" />
-              <span className="truncate">
-                {deliveryAddress ||
-                  (customerLocation
-                    ? "Delivery location selected"
-                    : "Choose delivery location")}
+              <span className="min-w-0 flex-1 text-left leading-tight">
+                <span className="flex items-center gap-1.5 text-xl font-black tracking-tight text-[#173b2b] sm:text-2xl">
+                  <Clock className="h-5 w-5 shrink-0 text-amber-500" />
+                  ~{estimatedDeliveryMinutes} min
+                </span>
+                <span className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] font-medium text-slate-600">
+                  <MapPin className="h-3 w-3 shrink-0 text-[#168447]" />
+                  <span className="truncate">
+                  {deliveryAddress ||
+                    (customerLocation
+                      ? "Delivery location selected"
+                      : "Choose delivery location")}
+                  </span>
+                </span>
               </span>
             </button>
             <button
@@ -1769,24 +1772,6 @@ export default function CustomerShopPage() {
             >
               {detectingLocation ? "Locating…" : "Detect GPS"}
             </button>
-          </div>
-          <div className="relative">
-            <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#168447]" />
-            <input
-              type="text"
-              value={search}
-              onFocus={() => {
-                setOnlyOffers(false);
-                setSection("search");
-              }}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setOnlyOffers(false);
-                setSection("search");
-              }}
-              placeholder="Search groceries..."
-              className="w-full rounded-full border border-slate-200 bg-[#F4F7F4] py-2.5 pr-3 pl-9 text-xs outline-none focus:border-[#168447] focus:bg-white"
-            />
           </div>
         </div>
       </header>

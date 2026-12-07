@@ -48,6 +48,7 @@ export default function StoresManagementPage() {
   const [createBaseFeeRupees, setCreateBaseFeeRupees] = useState("20");
   const [createPerKmRupees, setCreatePerKmRupees] = useState("2");
   const [createFreeAboveRupees, setCreateFreeAboveRupees] = useState("500");
+  const [createDeliveryMinutes, setCreateDeliveryMinutes] = useState("30");
 
   // Edit modal state
   const [editingStore, setEditingStore] = useState<StoreBranch | null>(null);
@@ -63,6 +64,7 @@ export default function StoresManagementPage() {
   const [editBaseFeeRupees, setEditBaseFeeRupees] = useState("20");
   const [editPerKmRupees, setEditPerKmRupees] = useState("2");
   const [editFreeAboveRupees, setEditFreeAboveRupees] = useState("500");
+  const [editDeliveryMinutes, setEditDeliveryMinutes] = useState("30");
 
   const [mapPickerTarget, setMapPickerTarget] = useState<"create" | "edit" | null>(null);
 
@@ -104,6 +106,9 @@ export default function StoresManagementPage() {
     setEditFreeAboveRupees(
       String(Math.round((s.deliverySettings?.freeDeliveryAbovePaise ?? 50000) / 100))
     );
+    setEditDeliveryMinutes(
+      String(s.deliverySettings?.estimatedDeliveryMinutes ?? 30)
+    );
   };
 
   const handleCreateStore = async (e: React.FormEvent) => {
@@ -129,6 +134,7 @@ export default function StoresManagementPage() {
           baseDeliveryFeePaise: rupeesToPaise(Number(createBaseFeeRupees) || 0),
           perKmFeePaise: rupeesToPaise(Number(createPerKmRupees) || 0),
           freeDeliveryAbovePaise: rupeesToPaise(Number(createFreeAboveRupees) || 0),
+          estimatedDeliveryMinutes: Number(createDeliveryMinutes) || 30,
         },
       }),
     });
@@ -175,6 +181,7 @@ export default function StoresManagementPage() {
           baseDeliveryFeePaise: rupeesToPaise(Number(editBaseFeeRupees) || 0),
           perKmFeePaise: rupeesToPaise(Number(editPerKmRupees) || 0),
           freeDeliveryAbovePaise: rupeesToPaise(Number(editFreeAboveRupees) || 0),
+          estimatedDeliveryMinutes: Number(editDeliveryMinutes) || 30,
         }),
       }),
     ]);
@@ -341,7 +348,8 @@ export default function StoresManagementPage() {
                       : "Open · Orders Paused"}
                   </span>
                   <span className="text-[11px] font-bold text-[#168447]">
-                    Radius: {s.deliverySettings?.radiusKm ?? 20} km
+                    Radius: {s.deliverySettings?.radiusKm ?? 20} km ·{" "}
+                    Est. {s.deliverySettings?.estimatedDeliveryMinutes ?? 30} min
                   </span>
                 </div>
               </div>
@@ -543,7 +551,7 @@ export default function StoresManagementPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
                 <div>
                   <label className="mb-1 block font-semibold">Radius (km)</label>
                   <input
@@ -592,6 +600,17 @@ export default function StoresManagementPage() {
                     min={0}
                     value={createFreeAboveRupees}
                     onChange={(e) => setCreateFreeAboveRupees(e.target.value)}
+                    className="w-full rounded-[10px] border border-slate-300 px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold">Delivery (min)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={240}
+                    value={createDeliveryMinutes}
+                    onChange={(e) => setCreateDeliveryMinutes(e.target.value)}
                     className="w-full rounded-[10px] border border-slate-300 px-2.5 py-2"
                   />
                 </div>
@@ -717,7 +736,7 @@ export default function StoresManagementPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
                 <div>
                   <label className="mb-1 block font-semibold">Radius (km)</label>
                   <input
@@ -766,6 +785,17 @@ export default function StoresManagementPage() {
                     min={0}
                     value={editFreeAboveRupees}
                     onChange={(e) => setEditFreeAboveRupees(e.target.value)}
+                    className="w-full rounded-[10px] border border-slate-300 px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold">Delivery (min)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={240}
+                    value={editDeliveryMinutes}
+                    onChange={(e) => setEditDeliveryMinutes(e.target.value)}
                     className="w-full rounded-[10px] border border-slate-300 px-2.5 py-2"
                   />
                 </div>

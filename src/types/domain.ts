@@ -110,6 +110,7 @@ export interface StoreDeliverySettings {
   baseDeliveryFeePaise: number;
   perKmFeePaise: number;
   freeDeliveryAbovePaise: number;
+  estimatedDeliveryMinutes?: number;
 }
 
 export interface StoreBranch {
