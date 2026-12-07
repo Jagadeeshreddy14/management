@@ -2119,7 +2119,13 @@ export default function CustomerShopPage() {
       </header>
 
       {section === "orders" && (
-        <header className="sticky top-0 z-30 border-b border-slate-100 bg-white px-4 py-4 shadow-sm">
+        <header
+          className={`sticky top-0 z-30 border-b px-4 py-4 shadow-sm ${
+            selectedOrder
+              ? "border-[#14532d] bg-[#173b2b] text-white"
+              : "border-slate-100 bg-white"
+          }`}
+        >
           <div className="mx-auto flex max-w-4xl items-center gap-3">
             <button
               type="button"
@@ -2129,14 +2135,18 @@ export default function CustomerShopPage() {
                   : setSection("home")
               }
               aria-label={selectedOrder ? "Back to order history" : "Back to shop"}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 text-[#202820] hover:bg-slate-50"
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border ${
+                selectedOrder
+                  ? "border-white/30 text-white hover:bg-white/10"
+                  : "border-slate-200 text-[#202820] hover:bg-slate-50"
+              }`}
             >
               <ChevronLeft className="h-6 w-6" />
             </button>
             {selectedOrder ? (
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1">
-                  <h1 className="truncate text-base font-extrabold tracking-tight text-[#14181f]">
+                  <h1 className="truncate text-base font-extrabold tracking-tight text-white">
                     Order #{selectedOrder.orderNumber}
                   </h1>
                   <button
@@ -2152,12 +2162,12 @@ export default function CustomerShopPage() {
                         setErrorMsg("Could not copy the order number.");
                       }
                     }}
-                    className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100"
+                    className="shrink-0 rounded p-1 text-white/75 hover:bg-white/10"
                   >
                     <Copy className="h-4 w-4" />
                   </button>
                 </div>
-                <p className="text-sm text-slate-500">
+                <p className="text-sm text-white/75">
                   {selectedOrder.items.length}{" "}
                   {selectedOrder.items.length === 1 ? "item" : "items"}
                 </p>
@@ -2175,7 +2185,11 @@ export default function CustomerShopPage() {
                   setAccountTab("support");
                   setSection("account");
                 }}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-slate-200 px-3 py-2 text-sm font-bold text-pink-600 hover:bg-pink-50"
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-2 text-sm font-bold ${
+                  selectedOrder
+                    ? "border-white/35 text-white hover:bg-white/10"
+                    : "border-slate-200 text-pink-600 hover:bg-pink-50"
+                }`}
               >
                 <MessageCircle className="h-4 w-4" />
                 Get Help
@@ -3290,13 +3304,20 @@ export default function CustomerShopPage() {
                   {!["delivered", "cancelled", "rejected", "failed"].includes(
                     ord.status
                   ) && (
-                    <LiveOrderTrackerCard
-                      order={ord}
-                      store={
-                        orderStores.find((s) => s.id === ord.storeId) ??
-                        branches.find((s) => s.id === ord.storeId)
-                      }
-                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedOrderId(ord.id);
+                        setExpandedRatingOrderId(null);
+                      }}
+                      className="flex w-full items-center justify-between border-y border-slate-100 px-5 py-3 text-left text-sm font-bold text-[#168447] hover:bg-[#f2f7f3]"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <MapIcon className="h-4 w-4" />
+                        Track your order
+                      </span>
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
                   )}
 
                   <div className="grid grid-cols-2 border-t border-slate-100">

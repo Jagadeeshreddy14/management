@@ -3,34 +3,87 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Phone,
-  Truck,
   CheckCircle2,
-  Clock,
   KeyRound,
-  MapPin,
-  Store,
+  ChevronDown,
+  ChevronUp,
+  Map as MapIcon,
+  Bike,
+  CircleCheck,
 } from "lucide-react";
 import { loadGoogleMapsLibraries } from "@/lib/google-maps-loader";
-import type { DeliveryOrder, DeliveryOrderStatus, StoreBranch } from "@/types/domain";
+import type { DeliveryOrder, StoreBranch } from "@/types/domain";
 
-const TRACK_STAGES: Array<{
-  key: DeliveryOrderStatus;
-  label: string;
-}> = [
-  { key: "placed", label: "Order Confirmed" },
-  { key: "packing", label: "Store Processing & Packing" },
-  { key: "assigned", label: "Delivery Partner Assigned" },
-  { key: "out_for_delivery", label: "Out for Delivery (Live GPS)" },
-  { key: "delivered", label: "Delivery Complete" },
-];
+const TRACK_STAGES = [
+  { label: "Placed", statuses: ["placed", "confirmed"] },
+  { label: "Packing", statuses: ["packing", "ready_for_pickup"] },
+  {
+    label: "On the way",
+    statuses: ["assigned", "picked_up", "out_for_delivery"],
+  },
+  { label: "Delivered", statuses: ["delivered"] },
+] as const;
 
-function getStageIndex(status: DeliveryOrderStatus): number {
-  if (status === "placed" || status === "confirmed") return 0;
-  if (status === "packing" || status === "ready_for_pickup") return 1;
-  if (status === "assigned" || status === "picked_up") return 2;
-  if (status === "out_for_delivery") return 3;
-  if (status === "delivered") return 4;
-  return 0;
+function getStageIndex(status: DeliveryOrder["status"]): number {
+  const index = TRACK_STAGES.findIndex((stage) =>
+    (stage.statuses as readonly string[]).includes(status)
+  );
+  return Math.max(0, index);
+}
+
+function getStageTimestamp(
+  order: DeliveryOrder,
+  statuses: readonly string[]
+): string | undefined {
+  return order.statusHistory.find((entry) =>
+    statuses.includes(entry.status)
+  )?.timestamp;
+}
+
+function formatTimelineTime(value?: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString("en-IN", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function isValidCoordinates(
+  location?: { latitude?: number; longitude?: number }
+): location is { latitude: number; longitude: number } {
+  const { latitude, longitude } = location ?? {};
+  return (
+    typeof latitude === "number" &&
+    Number.isFinite(latitude) &&
+    latitude >= -90 &&
+    latitude <= 90 &&
+    typeof longitude === "number" &&
+    Number.isFinite(longitude) &&
+    longitude >= -180 &&
+    longitude <= 180
+  );
+}
+
+function isValidRouteCoordinates(value: unknown): value is [number, number][] {
+  return (
+    Array.isArray(value) &&
+    value.length > 1 &&
+    value.every(
+      (point) =>
+        Array.isArray(point) &&
+        point.length === 2 &&
+        typeof point[0] === "number" &&
+        Number.isFinite(point[0]) &&
+        point[0] >= -90 &&
+        point[0] <= 90 &&
+        typeof point[1] === "number" &&
+        Number.isFinite(point[1]) &&
+        point[1] >= -180 &&
+        point[1] <= 180
+    )
+  );
 }
 
 interface LiveOrderTrackerCardProps {
@@ -50,31 +103,76 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
   const [distanceKm, setDistanceKm] = useState<string | null>(null);
   const [shouldLoadMap, setShouldLoadMap] = useState(false);
   const [mapReady, setMapReady] = useState(false);
+  const [showMap, setShowMap] = useState(true);
+  const [etaLoading, setEtaLoading] = useState(false);
   const [mapError, setMapError] = useState("");
   const [routeWarning, setRouteWarning] = useState("");
-  const hasMap = order.status !== "delivered" && order.status !== "cancelled";
-
-  const storeLat = store?.latitude ?? 12.9784;
-  const storeLon = store?.longitude ?? 77.6408;
-  const dropLat = order.customerLocation?.latitude ?? 12.9712;
-  const dropLon = order.customerLocation?.longitude ?? 77.6485;
-  const riderLat = order.liveLocation?.latitude ?? storeLat;
-  const riderLon = order.liveLocation?.longitude ?? storeLon;
+  const hasMap = !["delivered", "cancelled", "rejected", "failed"].includes(
+    order.status
+  );
+  const storePosition = isValidCoordinates(store)
+    ? { lat: store.latitude, lng: store.longitude }
+    : null;
+  const riderPosition = isValidCoordinates(order.liveLocation)
+    ? {
+        lat: order.liveLocation.latitude,
+        lng: order.liveLocation.longitude,
+      }
+    : null;
+  const dropPosition = isValidCoordinates(order.customerLocation)
+    ? {
+        lat: order.customerLocation.latitude,
+        lng: order.customerLocation.longitude,
+      }
+    : null;
+  const routeStart = riderPosition ?? storePosition;
+  const hasRouteCoordinates = Boolean(routeStart && dropPosition);
+  const currentStage = getStageIndex(order.status);
 
   useEffect(() => {
-    if (!hasMap) {
-      setShouldLoadMap(false);
-      setMapReady(false);
-      if (mapRef.current) {
-        google.maps.event.clearInstanceListeners(mapRef.current);
-        mapRef.current = null;
-      }
-      markersRef.current.forEach((marker) => marker.setMap(null));
-      markersRef.current = [];
-      routeLineRef.current?.setMap(null);
-      routeLineRef.current = null;
+    if (!hasMap || !routeStart || !dropPosition) {
+      setEtaMinutes(null);
+      setDistanceKm(null);
+      setEtaLoading(false);
       return;
     }
+
+    const controller = new AbortController();
+    setEtaLoading(true);
+    void fetch(
+      `/api/location/route?fromLat=${routeStart.lat}&fromLon=${routeStart.lng}&toLat=${dropPosition.lat}&toLon=${dropPosition.lng}&estimateOnly=1`,
+      { signal: controller.signal, cache: "no-store" }
+    )
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = await response.json();
+        if (Number.isFinite(data.durationSeconds)) {
+          setEtaMinutes(Math.max(1, Math.round(data.durationSeconds / 60)));
+        }
+        if (Number.isFinite(data.distanceMeters)) {
+          setDistanceKm((data.distanceMeters / 1000).toFixed(1));
+        }
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Error && error.name !== "AbortError") {
+          console.warn("Could not estimate delivery arrival time", error);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setEtaLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [
+    hasMap,
+    routeStart?.lat,
+    routeStart?.lng,
+    dropPosition?.lat,
+    dropPosition?.lng,
+  ]);
+
+  useEffect(() => {
+    if (!hasMap || !hasRouteCoordinates || !showMap) return;
 
     const container = mapContainerRef.current;
     if (!container) return;
@@ -94,13 +192,22 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
     );
     observer.observe(container);
     return () => observer.disconnect();
-  }, [hasMap]);
+  }, [hasMap, hasRouteCoordinates, showMap]);
 
   useEffect(() => {
     let cancelled = false;
 
     const init = async () => {
-      if (!hasMap || !shouldLoadMap || !mapContainerRef.current) return;
+      if (
+        !hasMap ||
+        !hasRouteCoordinates ||
+        !routeStart ||
+        !dropPosition ||
+        !shouldLoadMap ||
+        !mapContainerRef.current
+      ) {
+        return;
+      }
       if (!googleMapsApiKey) {
         setMapError(
           "Google Maps is not configured. Add NEXT_PUBLIC_GOOGLE_MAPS_API_KEY to the deployment and rebuild."
@@ -120,8 +227,9 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
         const map =
           mapRef.current ??
           new Map(mapContainerRef.current, {
-            center: { lat: dropLat, lng: dropLon },
+            center: dropPosition,
             zoom: 14,
+            maxZoom: 16,
             mapTypeControl: false,
             streetViewControl: false,
             fullscreenControl: false,
@@ -132,90 +240,107 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
         routeLineRef.current?.setMap(null);
         routeLineRef.current = null;
 
-        const storeMarker = new Marker({
-          map,
-          position: { lat: storeLat, lng: storeLon },
-          title: store?.name || "Store",
-          label: { text: "Store", color: "#202820", fontWeight: "700" },
-        });
-        const dropMarker = new Marker({
-          map,
-          position: { lat: dropLat, lng: dropLon },
-          title: "Delivery address",
-          label: { text: "Home", color: "#168447", fontWeight: "700" },
-        });
-        markersRef.current.push(storeMarker, dropMarker);
-
-        if (order.deliveryPersonName) {
+        if (!riderPosition && storePosition) {
           markersRef.current.push(
             new Marker({
               map,
-              position: { lat: riderLat, lng: riderLon },
-              title: "Delivery partner (Live)",
+              position: storePosition,
+              title: store?.name || "Store",
+              label: { text: "Shop", color: "#173b2b", fontWeight: "700" },
+            })
+          );
+        }
+        const dropMarker = new Marker({
+          map,
+          position: dropPosition,
+          title: "Delivery address",
+          label: { text: "You", color: "#173b2b", fontWeight: "700" },
+        });
+        markersRef.current.push(dropMarker);
+
+        if (riderPosition) {
+          markersRef.current.push(
+            new Marker({
+              map,
+              position: riderPosition,
+              title: order.deliveryPersonName
+                ? `${order.deliveryPersonName} (Live)`
+                : "Delivery partner (Live)",
               label: { text: "🏍️", fontSize: "20px" },
             })
           );
         }
 
-        const directCoordinates: [number, number][] = [
-          [riderLat, riderLon],
-          [dropLat, dropLon],
-        ];
-        routeLineRef.current = new Polyline({
-          map,
-          path: directCoordinates.map(([lat, lng]) => ({ lat, lng })),
+        const routeStyle: google.maps.PolylineOptions = {
           strokeColor: "#168447",
           strokeOpacity: 0.9,
           strokeWeight: 4,
-        });
+          icons: [
+            {
+              icon: {
+                path: google.maps.SymbolPath.CIRCLE,
+                fillColor: "#168447",
+                fillOpacity: 1,
+                scale: 3,
+                strokeColor: "#ffffff",
+                strokeWeight: 1,
+              },
+              offset: "0",
+              repeat: "14px",
+            },
+          ],
+        };
         const bounds = new google.maps.LatLngBounds();
-        bounds.extend({ lat: storeLat, lng: storeLon });
-        bounds.extend({ lat: riderLat, lng: riderLon });
-        bounds.extend({ lat: dropLat, lng: dropLon });
+        bounds.extend(routeStart);
+        bounds.extend(dropPosition);
         map.fitBounds(bounds, 36);
         setMapReady(true);
 
         try {
           const response = await fetch(
-            `/api/location/route?fromLat=${riderLat}&fromLon=${riderLon}&toLat=${dropLat}&toLon=${dropLon}`
+            `/api/location/route?fromLat=${routeStart.lat}&fromLon=${routeStart.lng}&toLat=${dropPosition.lat}&toLon=${dropPosition.lng}`
           );
           if (cancelled) return;
           if (response.ok) {
             const data = await response.json();
-            const hasRoadRoute =
-              Array.isArray(data.coordinates) &&
-              data.coordinates.length > 1;
+            const routeCoordinates: [number, number][] | null =
+              isValidRouteCoordinates(data.coordinates)
+                ? data.coordinates
+                : null;
             if (Number.isFinite(data.durationSeconds)) {
               setEtaMinutes(Math.max(1, Math.round(data.durationSeconds / 60)));
             }
             if (Number.isFinite(data.distanceMeters)) {
               setDistanceKm((data.distanceMeters / 1000).toFixed(1));
             }
-            if (hasRoadRoute) {
-              routeLineRef.current?.setMap(null);
+            if (data.source === "osrm" && routeCoordinates) {
               routeLineRef.current = new Polyline({
                 map,
-                path: data.coordinates.map(([lat, lng]: [number, number]) => ({
+                path: routeCoordinates.map(([lat, lng]) => ({
                   lat,
                   lng,
                 })),
-                strokeColor: "#168447",
-                strokeOpacity: 0.9,
-                strokeWeight: 4,
+                ...routeStyle,
               });
-              data.coordinates.forEach(([lat, lng]: [number, number]) =>
+              routeCoordinates.forEach(([lat, lng]) =>
                 bounds.extend({ lat, lng })
               );
               map.fitBounds(bounds, 36);
             } else {
-              setRouteWarning("Road directions are unavailable; showing a direct route.");
+              setRouteWarning(
+                "Road route unavailable. Showing verified locations only."
+              );
             }
           } else {
-            setRouteWarning("Road directions are unavailable; showing a direct route.");
+            setRouteWarning(
+              "Road route unavailable. Showing verified locations only."
+            );
           }
         } catch {
           if (!cancelled) {
-            setRouteWarning("Road directions are unavailable; showing a direct route.");
+            setRouteWarning(
+              "Road route unavailable. Showing verified locations only."
+            );
           }
         }
 
@@ -235,9 +360,9 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
     if (mapContainerRef.current && typeof ResizeObserver !== "undefined") {
       ro = new ResizeObserver(() => {
         const map = mapRef.current;
-        if (map) {
+        if (map && dropPosition) {
           google.maps.event.trigger(map, "resize");
-          map.setCenter({ lat: dropLat, lng: dropLon });
+          map.setCenter(dropPosition);
         }
       });
       ro.observe(mapContainerRef.current);
@@ -249,14 +374,15 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
     };
   }, [
     hasMap,
+    hasRouteCoordinates,
     shouldLoadMap,
     googleMapsApiKey,
-    storeLat,
-    storeLon,
-    dropLat,
-    dropLon,
-    riderLat,
-    riderLon,
+    routeStart?.lat,
+    routeStart?.lng,
+    dropPosition?.lat,
+    dropPosition?.lng,
+    riderPosition?.lat,
+    riderPosition?.lng,
     order.deliveryAddress,
     order.deliveryPersonName,
     order.status,
@@ -272,47 +398,45 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
     };
   }, []);
 
-  const currentStage = getStageIndex(order.status);
-
   return (
-    <div className="kp-motion-card overflow-hidden rounded-[12px] border border-[#168447]/20 bg-white">
-      {/* Solid #168447 Header (Zero gradients) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#168447] px-4 py-3 text-white">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-white/15">
-            <Truck className="h-5 w-5" />
+    <div className="kp-motion-card overflow-hidden rounded-2xl border border-[#dceade] bg-white shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#f2f7f3] px-4 py-4 sm:px-5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xl font-extrabold tracking-tight text-[#173b2b] sm:text-2xl">
+              {order.arrivalNotifiedAt
+                ? "Your delivery partner has arrived"
+                : etaMinutes !== null
+                  ? `Arriving in ~${etaMinutes} min`
+                  : order.status === "out_for_delivery"
+                    ? "Your order is on the way"
+                    : "Your order is being prepared"}
+            </h2>
+            <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-bold text-emerald-800">
+              {order.status === "out_for_delivery" || order.arrivalNotifiedAt
+                ? "On the way"
+                : "On time"}
+            </span>
           </div>
-          <div>
-            <div className="text-[11px] font-semibold text-white/85">
-              {order.status === "delivered"
-                ? "Delivered Successfully"
-                : order.status === "cancelled"
-                ? "Order Cancelled"
-                : order.arrivalNotifiedAt
-                ? "Delivery Partner Arrived"
-                : "Live Delivery Tracking"}
-            </div>
-            <div className="text-sm font-bold">
-              {order.status === "delivered"
-                ? "Delivered to your doorstep"
-                : order.arrivalNotifiedAt
-                ? "Please meet your delivery partner at the address"
-                : etaMinutes
-                ? `Arriving in ~${etaMinutes} mins (${distanceKm} km away)`
-                : "Preparing your groceries"}
-            </div>
-          </div>
+          <p className="mt-1 text-xs font-medium text-slate-600">
+            {etaMinutes !== null
+              ? `Estimated delivery in ${etaMinutes} min${distanceKm ? ` · ${distanceKm} km away` : ""}`
+              : etaLoading
+                ? "Calculating your delivery estimate…"
+                : "Delivery estimate will appear when location is available"}
+            {order.liveLocation ? " · Live GPS" : ""}
+          </p>
         </div>
 
         {order.paymentMethod === "prepaid_online" &&
           order.status !== "delivered" &&
           order.status !== "cancelled" && (
-          <div className="flex items-center gap-1.5 rounded-[10px] bg-[#F59E0B] px-3 py-1.5 text-xs font-bold text-[#202820]">
-            <KeyRound className="h-3.5 w-3.5" />
-            <span>Delivery OTP:</span>
-            <span className="font-mono text-sm">{order.deliveryOtp}</span>
-          </div>
-        )}
+            <div className="flex items-center gap-1.5 rounded-xl bg-[#eaf5ed] px-3 py-2 text-xs font-bold text-[#173b2b]">
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>Delivery OTP</span>
+              <span className="font-mono text-sm">{order.deliveryOtp}</span>
+            </div>
+          )}
       </div>
 
       {!!order.pickupProofCount && (
@@ -356,18 +480,45 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
         </div>
       )}
 
-      {/* Map + Stepper */}
-      <div className="grid grid-cols-1 lg:grid-cols-12">
-        {hasMap && (
-          <div className="relative z-0 h-64 overflow-hidden bg-[#F4F7F4] lg:col-span-7 lg:h-72">
+      {hasMap && hasRouteCoordinates && (
+        <div>
+          <button
+            type="button"
+            aria-expanded={showMap}
+            onClick={() => setShowMap((expanded) => !expanded)}
+            className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-xs font-bold text-[#168447] hover:bg-[#f2f7f3]"
+          >
+            <span className="inline-flex items-center gap-2">
+              <MapIcon className="h-4 w-4" />
+              {showMap ? "Minimize map" : "View live map"}
+              {order.liveLocation && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-[10px] text-emerald-700">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-600" />
+                  Live
+                </span>
+              )}
+            </span>
+            {showMap ? (
+              <ChevronUp className="h-4 w-4" />
+            ) : (
+              <ChevronDown className="h-4 w-4" />
+            )}
+          </button>
+
+          <div
+            className={`relative z-0 h-[220px] w-full overflow-hidden bg-[#f1f4f1] transition-[height] duration-200 sm:h-[280px] lg:h-[340px] ${
+              showMap ? "block" : "hidden"
+            }`}
+            aria-hidden={!showMap}
+          >
             <div ref={mapContainerRef} className="h-full w-full" />
             {!shouldLoadMap && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs font-medium text-slate-500">
-                Google Maps loads when you view this order
+                Open the map to view your route
               </div>
             )}
             {shouldLoadMap && !mapReady && !mapError && (
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#F4F7F4]/80 text-xs font-medium text-slate-500">
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#f2f7f3]/80 text-xs font-medium text-slate-500">
                 Loading Google Maps…
               </div>
             )}
@@ -390,97 +541,106 @@ export function LiveOrderTrackerCard({ order, store }: LiveOrderTrackerCardProps
                 Live GPS · {new Date(order.liveLocation.updatedAt).toLocaleTimeString("en-IN")}
               </div>
             )}
-          </div>
-        )}
-
-        <div className={`flex flex-col justify-between space-y-4 p-4 ${hasMap ? "lg:col-span-5" : "lg:col-span-12"}`}>
-          <div>
-            <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#202820]/60">
-              Order Status Timeline
-            </div>
-            <div className="space-y-2">
-              {TRACK_STAGES.map((st, idx) => {
-                const done = idx <= currentStage;
-                const active = idx === currentStage && order.status !== "delivered";
-                return (
-                  <div key={st.key} className="flex items-center gap-2.5 text-xs">
-                    <div
-                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
-                        done
-                          ? "bg-[#168447] text-white"
-                          : "border border-slate-300 bg-white text-slate-400"
-                      }`}
-                    >
-                      {done ? <CheckCircle2 className="h-3.5 w-3.5" /> : idx + 1}
-                    </div>
-                    <span
-                      className={
-                        active
-                          ? "font-bold text-[#168447]"
-                          : done
-                          ? "font-semibold text-[#202820]"
-                          : "text-slate-400"
-                      }
-                    >
-                      {st.label}
-                    </span>
-                    {active && (
-                      <span className="rounded-full bg-[#F59E0B]/20 px-2 py-0.5 text-[10px] font-bold text-[#202820]">
-                        Active
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="space-y-2 border-t border-slate-100 pt-3 text-xs">
-            {order.deliveryPersonName ? (
-              <div className="flex items-center justify-between rounded-[10px] bg-[#F4F7F4] p-2.5">
-                <div className="flex items-center gap-2">
-                  <span role="img" aria-label="Delivery rider" className="text-xl">
-                    🏍️
-                  </span>
-                  <div>
-                  <div className="font-bold text-[#202820]">
-                    Delivery Partner
-                  </div>
-                  <div className="text-[11px] text-[#202820]/70">
-                    {order.vehicleNumber ? ` · ${order.vehicleNumber}` : ""}
-                  </div>
-                  </div>
-                </div>
-                {order.deliveryPersonPhone && (
-                  <a
-                    href={`tel:${order.deliveryPersonPhone}`}
-                    className="inline-flex items-center gap-1 rounded-[10px] bg-[#168447] px-2.5 py-1.5 text-[11px] font-semibold text-white"
-                  >
-                    <Phone className="h-3 w-3" /> Call
-                  </a>
-                )}
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 rounded-[10px] bg-[#F4F7F4] p-2.5 text-[#202820]/75">
-                <Clock className="h-4 w-4 text-[#F59E0B]" />
-                <span>Assigning a delivery partner…</span>
+            {etaMinutes !== null && (
+              <div className="pointer-events-none absolute top-2 right-2 z-10 rounded-full bg-[#168447] px-3 py-1.5 text-xs font-extrabold text-white shadow">
+                {etaMinutes} min
               </div>
             )}
-
-            <div className="flex items-start gap-1.5 text-[11px] text-[#202820]/75">
-              <Store className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#168447]" />
-              <span>From: {store?.name || "Pavan Traders"}</span>
-            </div>
-            <div className="flex items-start gap-1.5 text-[11px] text-[#202820]/75">
-              <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#168447]" />
-              <span>
-                To: {order.deliveryAddress}
-                {order.deliveryZipcode ? ` · ${order.deliveryZipcode}` : ""}
-              </span>
-            </div>
           </div>
         </div>
+      )}
+      {hasMap && !hasRouteCoordinates && (
+        <div
+          role="status"
+          className="border-t border-[#dceade] bg-[#f7faf7] px-4 py-3 text-xs font-medium text-slate-600 sm:px-5"
+        >
+          The map will appear when valid shop and delivery locations are available.
+        </div>
+      )}
+
+      <div className="px-4 py-4 sm:px-5">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h3 className="text-sm font-extrabold text-[#202020]">
+            Order progress
+          </h3>
+          <span className="text-[10px] font-semibold text-slate-500">
+            Placed {formatTimelineTime(order.createdAt)}
+          </span>
+        </div>
+        <div className="grid grid-cols-4">
+          {TRACK_STAGES.map((stage, index) => {
+            const complete = index <= currentStage;
+            const timestamp =
+              getStageTimestamp(order, stage.statuses) ??
+              (index === 0 ? order.createdAt : undefined);
+            return (
+              <div
+                key={stage.label}
+                className="relative flex min-w-0 flex-col items-center text-center"
+              >
+                {index > 0 && (
+                  <span
+                    className={`absolute top-[9px] right-1/2 left-[-50%] h-0.5 ${
+                      complete ? "bg-[#168447]" : "bg-slate-200"
+                    }`}
+                  />
+                )}
+                <span
+                  className={`relative z-10 flex h-5 w-5 items-center justify-center rounded-full ${
+                    complete
+                      ? "bg-[#168447] text-white"
+                      : "border-2 border-slate-200 bg-white text-slate-300"
+                  }`}
+                >
+                  {complete && <CircleCheck className="h-4 w-4" />}
+                </span>
+                <span
+                  className={`mt-2 text-[10px] font-bold leading-tight ${
+                    complete ? "text-[#173b2b]" : "text-slate-400"
+                  }`}
+                >
+                  {stage.label}
+                </span>
+                <span className="mt-0.5 min-h-3 text-[9px] text-slate-400">
+                  {formatTimelineTime(timestamp)}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       </div>
+
+      {order.deliveryPersonName && (
+        <div className="flex items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 sm:px-5">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#eaf5ed] text-[#168447]">
+              <Bike className="h-6 w-6" />
+            </span>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-extrabold text-[#202020]">
+                {order.deliveryPersonName}
+              </div>
+              <div className="truncate text-xs text-slate-500">
+                Your delivery partner
+                {order.vehicleNumber ? ` · ${order.vehicleNumber}` : ""}
+              </div>
+              {order.deliveryInstructions && (
+                <div className="mt-1 truncate text-[11px] font-medium text-[#168447]">
+                  Delivery note: {order.deliveryInstructions}
+                </div>
+              )}
+            </div>
+          </div>
+          {order.deliveryPersonPhone && (
+            <a
+              href={`tel:${order.deliveryPersonPhone}`}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#168447] px-3 py-2 text-xs font-bold text-white hover:bg-[#126e3b]"
+            >
+              <Phone className="h-3.5 w-3.5" /> Call
+            </a>
+          )}
+        </div>
+      )}
     </div>
   );
 }
